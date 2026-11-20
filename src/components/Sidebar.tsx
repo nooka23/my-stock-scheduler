@@ -75,6 +75,7 @@ const navItems: NavItem[] = [
       { name: 'RS', href: '/discovery/rs' },
       { name: '시총 TOP 100', href: '/discovery/cap' },
       { name: '거래대금', href: '/discovery/volume' },
+      { name: '실적발표', href: '/discovery/earnings' },
     ],
   },
   { name: '지수', href: '/market-index', icon: 'trend' },
