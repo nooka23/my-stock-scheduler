@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { createClientComponentClient } from '@/lib/supabase-browser';
 import { useRouter } from 'next/navigation';
 
-type Company = { code: string; name: string; };
+type Company = { code: string; name: string; market?: 'KR' | 'US' };
 
 type FavoriteStock = {
   id: number;
@@ -63,7 +63,7 @@ export default function FavoritesPage() {
   const [companyList, setCompanyList] = useState<Company[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [filteredCompanies, setFilteredCompanies] = useState<Company[]>([]);
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [usError, setUsError] = useState(false);
 
   // 그룹 생성 관련
   const [isAddingGroup, setIsAddingGroup] = useState(false);
@@ -130,18 +130,41 @@ export default function FavoritesPage() {
     loadData();
   }, [loadData]);
 
-  // 검색 필터링
   useEffect(() => {
-    if (searchQuery.trim()) {
-      const filtered = companyList.filter(c => 
-        c.name.includes(searchQuery) || c.code.includes(searchQuery)
-      ).slice(0, 50); // 성능을 위해 50개만 표시
-      setFilteredCompanies(filtered);
-      setIsSearchOpen(true);
-    } else {
-      setFilteredCompanies([]);
-      setIsSearchOpen(false);
-    }
+    const q = searchQuery.trim().toUpperCase();
+    const domestic = q ? companyList.filter(c =>
+      c.name.toUpperCase().includes(q) || c.code.toUpperCase().includes(q)
+    ) : [];
+    const rank = (c: Company) => {
+      const code = c.code.toUpperCase();
+      const name = c.name.toUpperCase();
+      if (code === q || name === q) return 0;
+      return code.startsWith(q) || name.startsWith(q) ? 1 : 2;
+    };
+    const sorted = (rows: Company[]) => rows.sort((a, b) => rank(a) - rank(b));
+    setFilteredCompanies(sorted(domestic).slice(0, 50));
+    setUsError(false);
+    if (!/[A-Z]/.test(q)) return;
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await fetch('/api/us-equities/search?q=' + encodeURIComponent(q) + '&limit=25', {
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error('US search failed');
+        const { rows }: { rows: Company[] } = await response.json();
+        if (!controller.signal.aborted) {
+          setFilteredCompanies(sorted([...domestic.slice(0, 50 - rows.length), ...rows]));
+        }
+      } catch {
+        if (!controller.signal.aborted) setUsError(true);
+      }
+    }, 220);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [searchQuery, companyList]);
 
   // --- Drag and Drop Handlers ---
@@ -498,7 +521,7 @@ export default function FavoritesPage() {
                 <div className="relative">
                     <input
                         type="text"
-                        placeholder="종목명 또는 코드 검색..."
+                        placeholder="한국·미국 종목명, 코드 또는 티커 검색"
                         className="w-full pl-10 pr-4 py-3 rounded-2xl border border-[var(--border)] shadow-[var(--shadow-sm)] focus:outline-none focus:ring-4 focus:ring-blue-100 focus:border-[var(--primary)] transition-all bg-white"
                         value={searchQuery}
                         onChange={e => setSearchQuery(e.target.value)}
@@ -507,17 +530,18 @@ export default function FavoritesPage() {
                 </div>
 
                 {/* 검색 결과 드롭다운 */}
-                {isSearchOpen && filteredCompanies.length > 0 && (
+                {(usError || filteredCompanies.length > 0) && (
                     <div className="absolute z-50 w-full mt-2 bg-white rounded-2xl shadow-[var(--shadow-md)] border border-[var(--border)] max-h-80 overflow-y-auto">
+                        {usError && <p role="alert" className="px-4 py-2 text-xs text-rose-600">미국 종목을 불러오지 못했습니다.</p>}
                         {filteredCompanies.map(company => (
                             <div
-                                key={company.code}
+                                key={company.market + ':' + company.code}
                                 onClick={() => handleAddStock(company)}
                                 className="px-4 py-3 hover:bg-[var(--surface-accent)] cursor-pointer border-b border-[var(--surface-muted)] last:border-none flex justify-between items-center group"
                             >
                                 <div>
                                     <div className="font-semibold text-slate-900">{company.name}</div>
-                                    <div className="text-xs text-[var(--text-subtle)]">{company.code}</div>
+                                    <div className="text-xs text-[var(--text-subtle)]">{company.market === 'US' ? '미국' : '한국'} · {company.code}</div>
                                 </div>
                                 <span className="text-[var(--primary)] font-semibold text-sm opacity-0 group-hover:opacity-100 transition-opacity">
                                     + 추가

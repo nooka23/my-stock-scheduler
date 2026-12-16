@@ -11,3 +11,5 @@ webdriver-manager
 beautifulsoup4
 lxml
 setuptools
+
+exchange-calendars==4.13.4

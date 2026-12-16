@@ -1,5 +1,6 @@
 'use client';
 
+import IntradayQuote from '@/components/IntradayQuote';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import StockChart, { type StockChartHandle, type StockChartIndicatorVisibility } from '@/components/StockChart';
 import FullscreenPanel from '@/components/FullscreenPanel';
@@ -42,7 +43,6 @@ type ChartData = {
 type ChartBundle = {
   rawDailyData: ChartData[];
   industries: string[];
-  themes: string[];
   fetchedAt: number;
 };
 
@@ -187,10 +187,6 @@ type IndustryRelationRow = {
   industries?: { name?: string | null } | null;
 };
 
-type ThemeRelationRow = {
-  themes?: { name?: string | null } | null;
-};
-
 type PageIndicatorVisibility = Required<StockChartIndicatorVisibility> & {
   atr20: boolean;
 };
@@ -323,6 +319,7 @@ export default function ChartPage() {
 
   const [minRS, setMinRS] = useState(0);
   const [indicesRS, setIndicesRS] = useState<{ kospi: number | null; kosdaq: number | null }>({ kospi: null, kosdaq: null });
+  const [showIndicators, setShowIndicators] = useState(false);
   const [timeframe, setTimeframe] = useState<'daily' | 'weekly'>('daily');
   const [visibleIndicators, setVisibleIndicators] = useState<PageIndicatorVisibility>({
     ema20: true,
@@ -352,8 +349,6 @@ export default function ChartPage() {
   const [themeRelayError, setThemeRelayError] = useState<string | null>(null);
 
   const [industries, setIndustries] = useState<string[]>([]);
-  const [themes, setThemes] = useState<string[]>([]);
-  const [showAllThemes, setShowAllThemes] = useState(false);
   const [legendData, setLegendData] = useState<ChartData | undefined>(undefined);
   const legendDisplay = formatChartLegend(legendData);
   const chartCacheRef = useRef(new Map<string, ChartBundle>());
@@ -974,7 +969,6 @@ export default function ChartPage() {
     const request = (async (): Promise<ChartBundle> => {
       const dataMap = new Map<string, ChartData>();
       let industries: string[] = [];
-      let themes: string[] = [];
 
       if (company.market === 'US') {
         const response = await fetch(`/api/us-equities/chart?ticker=${encodeURIComponent(company.code)}&limit=1000`);
@@ -1010,7 +1004,7 @@ export default function ChartPage() {
           });
         });
       } else {
-        const [dbRes, rsRes, industryRes, themeRes] = await Promise.all([
+        const [dbRes, rsRes, industryRes] = await Promise.all([
           supabase
             .from('daily_prices_v2')
             .select('date, open, high, low, close, volume')
@@ -1027,16 +1021,11 @@ export default function ChartPage() {
             .from('company_industries')
             .select('industry_id, industries(name)')
             .eq('company_code', company.code),
-          supabase
-            .from('company_themes')
-            .select('theme_id, themes(name)')
-            .eq('company_code', company.code),
         ]);
 
         if (dbRes.error) throw dbRes.error;
         if (rsRes.error) throw rsRes.error;
         if (industryRes.error) throw industryRes.error;
-        if (themeRes.error) throw themeRes.error;
 
         dbRes.data?.forEach((row) => {
           if (!row.date) return;
@@ -1072,9 +1061,6 @@ export default function ChartPage() {
         industries = industryRes.data
           ? (industryRes.data as IndustryRelationRow[]).map((item) => item.industries?.name).filter((name): name is string => Boolean(name))
           : [];
-        themes = themeRes.data
-          ? (themeRes.data as ThemeRelationRow[]).map((item) => item.themes?.name).filter((name): name is string => Boolean(name))
-          : [];
       }
 
       const bundle: ChartBundle = {
@@ -1082,7 +1068,6 @@ export default function ChartPage() {
           (a, b) => new Date(a.time).getTime() - new Date(b.time).getTime()
         ),
         industries,
-        themes,
         fetchedAt: Date.now(),
       };
 
@@ -1115,10 +1100,8 @@ export default function ChartPage() {
       if (cancelled) return;
       setRawDailyData(bundle.rawDailyData);
       setIndustries(bundle.industries);
-      setThemes(bundle.themes);
     };
 
-    setShowAllThemes(false);
 
     if (cachedBundle) {
       applyBundle(cachedBundle);
@@ -1142,7 +1125,6 @@ export default function ChartPage() {
         if (!cachedBundle) {
           setRawDailyData([]);
           setIndustries([]);
-          setThemes([]);
         }
       })
       .finally(() => {
@@ -1491,8 +1473,8 @@ export default function ChartPage() {
 
   return (
     <div className="flex h-full overflow-hidden">
-      <main className="flex flex-1 gap-3 overflow-hidden">
-        <div className="app-card-strong flex w-[30%] min-w-[300px] max-w-[420px] flex-col overflow-hidden">
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col-reverse gap-2 overflow-hidden md:flex-row">
+        <div className="app-card-strong flex h-[35%] shrink-0 max-md:overflow-y-auto max-md:[&>*]:shrink-0 max-md:[&>div:last-child]:min-h-48 md:h-auto md:w-[30%] md:min-w-[250px] md:max-w-[420px] flex-col overflow-hidden">
           <div className="flex flex-col gap-2 border-b border-[var(--border)] bg-[var(--surface-muted)] p-3">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
@@ -2088,22 +2070,17 @@ export default function ChartPage() {
           </div>
         </div>
 
-        <div className="app-card-strong relative flex flex-1 flex-col overflow-hidden">
-          <div className="min-h-0 flex-1 p-2">
-            <FullscreenPanel>
-              <div className="pointer-events-none absolute left-3 top-3 right-24 z-10 flex flex-wrap items-start gap-2">
-                <div className="pointer-events-auto rounded-2xl bg-white/92 px-3 py-2 shadow-[var(--shadow-sm)] backdrop-blur">
-                  <div className="flex flex-wrap items-center gap-2">
+        <div className="min-h-0 min-w-0 flex-1">
+          <FullscreenPanel compact contentClassName="flex flex-col">
+            <div className="shrink-0 border-b border-slate-200 bg-white text-xs">
+              <div className="mr-10 flex h-9 items-center gap-2 overflow-x-auto whitespace-nowrap px-2 [&>*]:shrink-0">
                     <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${currentCompany.market === 'US' ? 'bg-indigo-100 text-indigo-700' : 'bg-gray-100 text-gray-500'}`}>
                       {currentCompany.market === 'US' ? '미국' : '한국'}
                     </span>
-                    <span className="text-base font-semibold text-slate-950">{currentCompany.name}</span>
+                    <span className="text-sm font-semibold text-slate-950">{currentCompany.name}</span>
                     <span className="text-xs font-medium text-[var(--text-muted)]">{currentCompany.code}</span>
-                    {currentCompany.market === 'US' && (
-                      <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
-                        별도 유니버스 · RS 준비 중
-                      </span>
-                    )}
+                    <IntradayQuote market={currentCompany.market} symbol={currentCompany.code} />
+                {industries.length > 0 && <span className="text-[11px] text-slate-500">{industries.join(' · ')}</span>}
                     {currentReviewStock && renderReviewBadge(currentReviewStock.code)}
                     {currentPatterns.filter((p) => p.detected).map((p) => (
                       <span
@@ -2120,11 +2097,33 @@ export default function ChartPage() {
                     <span className="rounded-full bg-[var(--surface-muted)] px-2 py-0.5 text-[10px] font-semibold text-[var(--text-muted)]">
                       {currentCompany.market === 'US' ? (data[data.length - 1]?.time || '-') : (latestDate || '-')}
                     </span>
-                    <div className="ml-1 flex items-center gap-1 rounded-[8px] border border-slate-200 bg-white px-1 py-1">
+              </div>
+              <div className="flex items-center gap-1 overflow-x-auto whitespace-nowrap border-y border-slate-100 px-2 py-1 text-[11px] [&>*]:shrink-0 [&_button]:h-6 [&_button]:rounded [&_button]:px-1.5 [&_button]:py-0">
+                    <div className="flex rounded bg-slate-100">
+                      <button
+                        onClick={() => setTimeframe('daily')}
+                        title="일봉 / 주봉 전환 (0)"
+                        className={`rounded-lg px-2 py-0.5 font-semibold ${timeframe === 'daily' ? 'bg-slate-950 text-white' : 'text-[var(--text-muted)] hover:bg-[var(--surface-muted)]'}`}
+                      >
+                        일
+                      </button>
+                      <button
+                        onClick={() => setTimeframe('weekly')}
+                        title="일봉 / 주봉 전환 (0)"
+                        className={`rounded-lg px-2 py-0.5 font-semibold ${timeframe === 'weekly' ? 'bg-slate-950 text-white' : 'text-[var(--text-muted)] hover:bg-[var(--surface-muted)]'}`}
+                      >
+                        주
+                      </button>
+                    </div>
+                <button type="button" aria-expanded={showIndicators} onClick={() => setShowIndicators(v => !v)}
+                  className="font-semibold text-slate-700 hover:bg-slate-100 aria-expanded:bg-slate-100">
+                  지표 {showIndicators ? '▴' : '▾'}
+                </button>
+                    <div className="flex items-center border-x border-slate-200 px-1">
                       <button
                         type="button"
                         onClick={() => chartRef.current?.startDrawing('segment')}
-                        className="flex h-7 w-7 items-center justify-center rounded-[5px] border border-slate-200 bg-white text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
+                        className="flex h-6 w-6 items-center justify-center rounded-[5px] border border-slate-200 bg-white text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
                         title="추세선"
                         aria-label="추세선"
                       >
@@ -2137,7 +2136,7 @@ export default function ChartPage() {
                       <button
                         type="button"
                         onClick={() => chartRef.current?.startDrawing('straightLine')}
-                        className="flex h-7 w-7 items-center justify-center rounded-[5px] border border-slate-200 bg-white text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
+                        className="flex h-6 w-6 items-center justify-center rounded-[5px] border border-slate-200 bg-white text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
                         title="좌우 연장선"
                         aria-label="좌우 연장선"
                       >
@@ -2150,7 +2149,7 @@ export default function ChartPage() {
                       <button
                         type="button"
                         onClick={() => chartRef.current?.startDrawing('horizontalStraightLine')}
-                        className="flex h-7 w-7 items-center justify-center rounded-[5px] border border-slate-200 bg-white text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
+                        className="flex h-6 w-6 items-center justify-center rounded-[5px] border border-slate-200 bg-white text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
                         title="수평선"
                         aria-label="수평선"
                       >
@@ -2161,7 +2160,7 @@ export default function ChartPage() {
                       <button
                         type="button"
                         onClick={() => chartRef.current?.startDrawing('parallelStraightLine')}
-                        className="flex h-7 w-7 items-center justify-center rounded-[5px] border border-slate-200 bg-white text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
+                        className="flex h-6 w-6 items-center justify-center rounded-[5px] border border-slate-200 bg-white text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
                         title="평행선"
                         aria-label="평행선"
                       >
@@ -2173,7 +2172,7 @@ export default function ChartPage() {
                       <button
                         type="button"
                         onClick={() => chartRef.current?.startDrawing('verticalStraightLine')}
-                        className="flex h-7 w-7 items-center justify-center rounded-[5px] border border-slate-200 bg-white text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
+                        className="flex h-6 w-6 items-center justify-center rounded-[5px] border border-slate-200 bg-white text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
                         title="수직선"
                         aria-label="수직선"
                       >
@@ -2185,7 +2184,7 @@ export default function ChartPage() {
                       <button
                         type="button"
                         onClick={() => chartRef.current?.clearDrawings()}
-                        className="flex h-7 w-7 items-center justify-center rounded-[5px] border border-slate-200 bg-white text-rose-500 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                        className="flex h-6 w-6 items-center justify-center rounded-[5px] border border-slate-200 bg-white text-rose-500 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
                         title="그린 선 모두 지우기"
                         aria-label="그린 선 모두 지우기"
                       >
@@ -2195,44 +2194,11 @@ export default function ChartPage() {
                         </svg>
                       </button>
                     </div>
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                    <div className="flex rounded-xl border border-[var(--border)] bg-white p-[2px]">
-                      <button
-                        onClick={() => setTimeframe('daily')}
-                        title="0"
-                        className={`rounded-lg px-2 py-0.5 font-semibold ${timeframe === 'daily' ? 'bg-slate-950 text-white' : 'text-[var(--text-muted)] hover:bg-[var(--surface-muted)]'}`}
-                      >
-                        일
-                      </button>
-                      <button
-                        onClick={() => setTimeframe('weekly')}
-                        title="0"
-                        className={`rounded-lg px-2 py-0.5 font-semibold ${timeframe === 'weekly' ? 'bg-slate-950 text-white' : 'text-[var(--text-muted)] hover:bg-[var(--surface-muted)]'}`}
-                      >
-                        주
-                      </button>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[var(--border)] bg-white px-1.5 py-1">
-                      {INDICATOR_TOGGLES.filter((indicator) => indicator.key !== 'rs' || currentCompany.market === 'KR').map((indicator) => (
-                        <button
-                          key={indicator.key}
-                          type="button"
-                          onClick={() => toggleIndicator(indicator.key)}
-                          className={`rounded-lg px-2 py-0.5 font-semibold transition ${
-                            visibleIndicators[indicator.key]
-                              ? 'bg-slate-950 text-white'
-                              : 'text-[var(--text-muted)] hover:bg-[var(--surface-muted)]'
-                          }`}
-                        >
-                          {indicator.label}
-                        </button>
-                      ))}
-                    </div>
+                <div className="flex items-center gap-0.5">
                     <select
-                      value={targetGroup}
+                      aria-label="관심종목 그룹" value={targetGroup}
                       onChange={(e) => setTargetGroup(e.target.value)}
-                      className="rounded-xl border border-[var(--border)] bg-white px-2 py-1 font-semibold text-gray-700 outline-none"
+                      className="h-6 max-w-28 rounded border border-slate-200 bg-white px-1 font-semibold text-gray-700 outline-none"
                     >
                       {favGroups.map((group) => (
                         <option key={group} value={group}>{group}</option>
@@ -2240,11 +2206,13 @@ export default function ChartPage() {
                     </select>
                     <button
                       onClick={toggleFavorite}
-                      className={`px-1 text-xl transition-transform hover:scale-110 ${isFavorite ? 'text-yellow-400' : 'text-gray-300'}`}
+                      className={`px-1 text-base ${isFavorite ? 'text-yellow-400' : 'text-gray-300'}`}
                       title={`'${targetGroup}'에 ${isFavorite ? '삭제' : '추가'}`}
                     >
-                      {isFavorite ? '⭐' : '☆'}
+                      {isFavorite ? '★' : '☆'}
                     </button>
+                </div>
+                <div className="ml-auto flex items-center gap-1">
                     <button
                       onClick={() => handleArrowAction('ArrowLeft')}
                       disabled={!currentReviewStock}
@@ -2280,34 +2248,31 @@ export default function ChartPage() {
                     >
                       저장
                     </button>
-                  </div>
-                  {(industries.length > 0 || themes.length > 0) && (
-                    <div className="mt-2 flex flex-wrap gap-2 text-[11px]">
-                      {industries.map((industry) => (
-                        <span key={industry} className="rounded-full bg-[var(--surface-accent)] px-2 py-0.5 text-[var(--primary)]">
-                          {industry}
-                        </span>
-                      ))}
-                      {(showAllThemes ? themes : themes.slice(0, 4)).map((theme) => (
-                        <span key={theme} className="rounded-full bg-amber-50 px-2 py-0.5 text-amber-700">
-                          {theme}
-                        </span>
-                      ))}
-                      {themes.length > 4 && (
+                </div>
+              </div>
+              {showIndicators && (
+                <div className="flex flex-wrap items-center gap-1 border-b border-slate-100 px-2 py-1 text-[11px]">
+                      {INDICATOR_TOGGLES.filter((indicator) => indicator.key !== 'rs' || currentCompany.market === 'KR').map((indicator) => (
                         <button
-                          onClick={() => setShowAllThemes((prev) => !prev)}
-                          className="px-1 font-medium text-[var(--text-muted)] underline hover:text-slate-900"
+                          key={indicator.key} aria-pressed={visibleIndicators[indicator.key]}
+                          type="button"
+                          onClick={() => toggleIndicator(indicator.key)}
+                          className={`rounded-lg px-2 py-0.5 font-semibold transition ${
+                            visibleIndicators[indicator.key]
+                              ? 'bg-slate-950 text-white'
+                              : 'text-[var(--text-muted)] hover:bg-[var(--surface-muted)]'
+                          }`}
                         >
-                          {showAllThemes ? '접기' : `+${themes.length - 4}`}
+                          {indicator.label}
                         </button>
-                      )}
-                    </div>
-                  )}
-                  <div className="mt-3 border-t border-[var(--border)] pt-3">
+                      ))}
+                </div>
+              )}
+              <div className="overflow-x-auto whitespace-nowrap px-2 py-1 tabular-nums">
                     {typeof legendDisplay === 'string' ? (
                       <span className="text-xs text-gray-400">{legendDisplay}</span>
                     ) : (
-                      <div className="flex flex-wrap gap-4 text-xs font-medium text-gray-700">
+                      <div className="flex gap-3 text-[11px] [&>div]:shrink-0 font-medium text-gray-700">
                         {visibleIndicators.ema20 && (
                           <div className="flex items-center gap-1">
                             <span className="h-2 w-2 rounded-full bg-yellow-500" />
@@ -2353,12 +2318,11 @@ export default function ChartPage() {
                       </div>
                     )}
                   </div>
-                </div>
-              </div>
-              <div className="relative h-full min-h-0">
+            </div>
+            <div className="relative min-h-0 min-w-0 flex-1">
                 {data.length > 0 ? (
                   <StockChart
-                    ref={chartRef}
+                    ref={chartRef} pricePrecision={currentCompany.market === 'US' ? 2 : 0}
                     data={data}
                     showLegend={false}
                     visibleIndicators={chartVisibleIndicators}
@@ -2374,7 +2338,6 @@ export default function ChartPage() {
                 )}
               </div>
             </FullscreenPanel>
-          </div>
         </div>
       </main>
     </div>

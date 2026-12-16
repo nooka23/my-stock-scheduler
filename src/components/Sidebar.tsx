@@ -64,7 +64,8 @@ const iconMap = {
 } as const;
 
 const navItems: NavItem[] = [
-  { name: '스케줄러', href: '/', icon: 'calendar' },
+  { name: '대시보드', href: '/', icon: 'chart' },
+  { name: '스케줄러', href: '/scheduler', icon: 'calendar' },
   { name: '데일리 리뷰', href: '/daily-review', icon: 'trend' },
   { name: '기업 분석', href: '/chart', icon: 'chart' },
   {

@@ -40,17 +40,29 @@ export async function GET(req: NextRequest) {
       .order(column === 'ticker' ? 'ticker' : 'company_name', { ascending: true })
       .limit(limit);
 
-    const [nameResult, tickerResult] = await Promise.all([search('company_name'), search('ticker')]);
+    const [nameResult, tickerResult, exact] = await Promise.all([
+      search('company_name'),
+      search('ticker'),
+      supabase.schema('market_data').from('us_equity_universe')
+        .select('ticker, company_name').eq('provider', 'MASSIVE').eq('is_active', true)
+        .eq('ticker', q.toUpperCase()).limit(1),
+    ]);
+    if (exact.error) throw exact.error;
     if (nameResult.error) throw nameResult.error;
     if (tickerResult.error) throw tickerResult.error;
 
     const rows = new Map<string, { code: string; name: string; market: 'US' }>();
-    [...(nameResult.data ?? []), ...(tickerResult.data ?? [])].forEach((row: UsEquityRow) => {
+    [...(exact.data ?? []), ...(tickerResult.data ?? []), ...(nameResult.data ?? [])].forEach((row: UsEquityRow) => {
       rows.set(row.ticker, { code: row.ticker, name: row.company_name, market: 'US' });
     });
 
     return NextResponse.json({
-      rows: Array.from(rows.values()).slice(0, limit),
+      rows: Array.from(rows.values()).sort((a, b) => {
+        const term = q.toUpperCase();
+        const score = (row: typeof a) => row.code === term ? 0
+          : row.code.startsWith(term) || row.name.toUpperCase().startsWith(term) ? 1 : 2;
+        return score(a) - score(b);
+      }).slice(0, limit),
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown error';

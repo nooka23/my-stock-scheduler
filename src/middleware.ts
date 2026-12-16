@@ -29,7 +29,7 @@ export async function middleware(req: NextRequest) {
   if (error?.code === 'refresh_token_not_found' || error?.message?.includes('Refresh Token Not Found')) {
     clearSupabaseCookies();
 
-    if (req.nextUrl.pathname === '/' || isWikiRoute) {
+    if (req.nextUrl.pathname === '/' || req.nextUrl.pathname === '/scheduler' || isWikiRoute) {
       return NextResponse.redirect(new URL('/login', req.url), {
         headers: res.headers,
       });
@@ -39,7 +39,7 @@ export async function middleware(req: NextRequest) {
   }
 
   // 로그인 안 한 사람이 메인('/') 접근 시 -> 로그인 페이지로
-  if (!session && (req.nextUrl.pathname === '/' || isWikiRoute)) {
+  if (!session && (req.nextUrl.pathname === '/' || req.nextUrl.pathname === '/scheduler' || isWikiRoute)) {
     return NextResponse.redirect(new URL('/login', req.url));
   }
 
@@ -52,5 +52,5 @@ export async function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/', '/login', '/wiki/:path*'],
+  matcher: ['/', '/scheduler', '/login', '/wiki/:path*'],
 };

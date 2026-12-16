@@ -557,9 +557,9 @@ export default function CapDiscoveryPage() {
 
   return (
     <div className="flex h-full flex-col overflow-hidden px-4 py-4 lg:px-8 lg:py-6">
-      <main className="flex-1 flex gap-4 overflow-hidden">
-        <div className="w-[30%] app-card-strong flex flex-col overflow-hidden">
-          <div className="border-b border-[var(--border)] bg-[var(--surface-muted)] p-4">
+      <main className="min-h-0 min-w-0 flex-1 flex flex-col-reverse gap-2 overflow-hidden md:flex-row">
+        <div className="h-[35%] shrink-0 md:h-auto md:w-[30%] app-card-strong flex flex-col overflow-hidden">
+          <div className="shrink-0 border-b border-[var(--border)] bg-[var(--surface-muted)] px-3 py-2">
             <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--text-subtle)]">Discovery</p>
             <div className="mt-2 flex items-center justify-between gap-2">
               <h2 className="text-xl font-semibold text-slate-950">
@@ -713,10 +713,10 @@ export default function CapDiscoveryPage() {
           )}
         </div>
 
-        <div className="app-card-strong relative flex flex-1 flex-col overflow-hidden">
+        <div className="app-card-strong relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {selectedStock ? (
             <>
-              <div className="border-b border-[var(--border)] bg-[var(--surface-muted)] p-4">
+              <div className="max-h-[28%] shrink-0 overflow-auto border-b border-[var(--border)] bg-[var(--surface-muted)] px-3 py-2">
                 <div className="flex justify-between items-start">
                   <div className="flex flex-col gap-2">
                     <div className="flex items-baseline gap-2">
@@ -793,7 +793,7 @@ export default function CapDiscoveryPage() {
                 </div>
               </div>
 
-              <div className="relative min-h-0 h-full w-full flex-1 bg-white">
+              <div className="relative min-h-0 min-w-0 w-full flex-1 bg-white pb-1">
                 {chartData.length > 0 ? (
                   <StockChartDiscovery data={chartData} pricePrecision={market === 'US' ? 2 : 0} />
                 ) : (

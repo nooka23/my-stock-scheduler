@@ -1,5 +1,6 @@
 'use client';
 
+import IntradayQuote from '@/components/IntradayQuote';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { createClientComponentClient } from '@/lib/supabase-browser';
 import { useRouter } from 'next/navigation';
@@ -871,6 +872,7 @@ export default function CompanyAnalysisPage() {
                   <h2 className="text-3xl font-semibold text-slate-950">
                     {currentCompany.name}
                     <span className="text-xl text-[var(--text-subtle)] font-normal ml-2">({currentCompany.code})</span>
+                    <IntradayQuote market="KR" symbol={currentCompany.code} />
                   </h2>
                   <button onClick={toggleFavorite}
                     className={`text-2xl focus:outline-none transition-transform hover:scale-110 ${isFavorite ? 'text-amber-400' : 'text-gray-300'}`}

@@ -350,7 +350,7 @@ function formatLegendHtml(
   const fmtRS = (val: unknown) =>
     typeof val === 'number' && !Number.isNaN(val) ? val.toFixed(2) : '-';
   return `
-    <div class="flex flex-wrap gap-4 text-xs font-medium text-gray-700 items-center">
+    <div class="flex whitespace-nowrap gap-4 text-xs font-medium text-gray-700 items-center">
       ${options.showOHLC ? `
         <div class="flex items-center gap-2 mr-2 border-r border-gray-300 pr-2 font-mono">
           <span class="text-gray-800">O:${fmtPrice(item.open)}</span>
@@ -433,6 +433,7 @@ function createChartStyles(textColor: string): DeepPartial<Styles> {
       },
     },
     xAxis: {
+      size: 30,
       axisLine: { color: '#cccccc' },
       tickLine: { color: '#cccccc' },
       tickText: { color: textColor },
@@ -573,7 +574,7 @@ const StockChart = forwardRef<StockChartHandle, Props>(function StockChart({
   useEffect(() => {
     let chart: Chart | null = null;
     let mounted = true;
-    let resizeHandler: (() => void) | null = null;
+
     let crosshairHandler: ((payload?: unknown) => void) | null = null;
 
     const initialize = async () => {
@@ -593,8 +594,8 @@ const StockChart = forwardRef<StockChartHandle, Props>(function StockChart({
       const container = chartContainerRef.current;
       container.style.backgroundColor = backgroundColor;
       const containerHeight = container.clientHeight || 600;
-      const volumeHeight = Math.max(70, Math.round(containerHeight * 0.15));
-      const rsHeight = Math.max(90, Math.round(containerHeight * 0.18));
+      const volumeHeight = Math.max(36, Math.round(containerHeight * 0.15));
+      const rsHeight = Math.max(42, Math.round(containerHeight * 0.18));
 
       const layout = [
         { type: 'candle' as never },
@@ -663,34 +664,38 @@ const StockChart = forwardRef<StockChartHandle, Props>(function StockChart({
       };
       chart.subscribeAction(ActionType.OnCrosshairChange, crosshairHandler);
 
-      resizeHandler = () => {
+      const resizeHandler = () => {
         if (!chart || !chartContainerRef.current) {
           return;
         }
 
+        if (!container.clientWidth || !container.clientHeight) return;
         chart.resize();
 
         const nextHeight = chartContainerRef.current.clientHeight || 600;
         if (indicatorVisibility.volume) {
-          chart.setPaneOptions({ id: 'volume_pane', height: Math.max(70, Math.round(nextHeight * 0.15)) });
+          chart.setPaneOptions({ id: 'volume_pane', height: Math.max(36, Math.round(nextHeight * 0.15)) });
         }
         if (indicatorVisibility.rs) {
-          chart.setPaneOptions({ id: 'rs_pane', height: Math.max(90, Math.round(nextHeight * 0.18)) });
+          chart.setPaneOptions({ id: 'rs_pane', height: Math.max(42, Math.round(nextHeight * 0.18)) });
         }
       };
 
-      window.addEventListener('resize', resizeHandler);
+      // Legend wrapping and panel resizing can change both axes without a window resize.
+      let frame = 0;
+      const observer = new ResizeObserver(() => {
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(resizeHandler);
+      });
+      observer.observe(container);
 
       return () => {
         if (crosshairHandler) {
           chart?.unsubscribeAction(ActionType.OnCrosshairChange, crosshairHandler);
         }
-        if (resizeHandler) {
-          window.removeEventListener('resize', resizeHandler);
-        }
-        if (chartContainerRef.current) {
-          dispose(container);
-        }
+        observer.disconnect();
+        cancelAnimationFrame(frame);
+        dispose(container);
         if (chartRef.current === chart) {
           chartRef.current = null;
         }
@@ -742,19 +747,19 @@ const StockChart = forwardRef<StockChartHandle, Props>(function StockChart({
   }, [chartData, data, showLegend, showOHLC, showIndicatorsValues, indicatorVisibility]);
 
   return (
-    <div className="flex h-full w-full min-h-0 flex-col">
+    <div className="flex h-full w-full min-h-0 min-w-0 flex-col px-1 pb-2">
       {showLegend && (
         <div className="flex-none">
           <div
             ref={legendRef}
-            className="mb-2 rounded border border-gray-200 bg-white/90 p-2 shadow-sm"
+            className="overflow-x-auto border-b border-gray-100 bg-white px-2 py-1.5"
           >
             <span className="text-xs text-gray-400">지표 로딩중...</span>
           </div>
         </div>
       )}
-      <div className="flex min-h-0 flex-1 items-stretch gap-3">
-        <div ref={chartContainerRef} className="min-h-0 flex-1" />
+      <div className="relative min-h-0 min-w-0 flex-1">
+        <div ref={chartContainerRef} className="absolute inset-0 overflow-hidden" />
       </div>
     </div>
   );
