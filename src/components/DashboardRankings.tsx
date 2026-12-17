@@ -15,9 +15,9 @@ type Snapshot = {
   rankings: Record<Metric, Row[]>;
 };
 const labels: Record<Metric, string> = {
-  trading_value: '거래대금 상위',
-  change_pct: '상승률 상위',
-  market_cap: '시가총액 상위',
+  trading_value: '거래대금',
+  change_pct: '상승률',
+  market_cap: '시총',
 };
 const time = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul',
@@ -99,14 +99,15 @@ export default function DashboardRankings({ selectedCode, selectedMarket, onSele
         </div>
         <div role="group" aria-label="종목 순위 기준">
           {(Object.keys(labels) as Metric[]).map((m) => (
-            <button type="button" key={m} aria-pressed={metric === m} onClick={() => setMetric(m)}>{labels[m]}</button>
+            <button type="button" key={m} aria-label={(m === 'market_cap' ? '시가총액' : labels[m]) + ' 상위'}
+              aria-pressed={metric === m} onClick={() => setMetric(m)}>{labels[m]}</button>
           ))}
         </div>
       </div>
       <div className={styles.rankStatus} role="status">
         {snapshot
-          ? (live ? '장중' : '마지막 장중 스냅샷') + ' · ' + snapshot.session_date + ' 거래일 · ' +
-              time.format(new Date(snapshot.fetched_at)) + ' KST 수집'
+          ? (live ? '장중' : '마지막 장중') + ' · ' + snapshot.session_date + ' 거래일 · ' +
+              time.format(new Date(snapshot.fetched_at)) + ' KST'
           : current?.failed
             ? <button onClick={() => setRetry((n) => n + 1)}>순위를 불러오지 못했습니다 · 다시 시도</button>
             : current ? '아직 수집된 순위가 없습니다. 다음 정규장 수집 후 표시됩니다.' : '순위 불러오는 중…'}
@@ -136,7 +137,7 @@ export default function DashboardRankings({ selectedCode, selectedMarket, onSele
             })}
           </div>
           {!rows.length && <p className={styles.rankStatus}>해당 순위에 표시할 종목이 없습니다.</p>}
-          <footer>보통주 상위 20 · 정규장 10분 주기 수집</footer>
+          <footer>보통주 상위 20 · 장중 10분 갱신</footer>
         </>
       )}
     </>

@@ -272,33 +272,77 @@ div.row {
   outline-offset: -2px;
 }
 
+.watch .panelHeader {
+  min-height: 40px;
+  height: auto;
+  padding: 3px 10px;
+  gap: 6px;
+}
+
+.panelHeader h2 {
+  flex-shrink: 0;
+}
+
 .panelMenu,
+.watchActions,
+.rankControls,
 .rankControls > div {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+  align-items: center;
+  min-width: 0;
 }
 
 .panelMenu {
-  border-bottom: 1px solid #dce3e8;
-  padding: 8px 12px;
+  flex: none;
+  gap: 2px;
+}
+
+.watchActions {
+  margin-left: auto;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.watch .watchActions select {
+  max-width: 96px;
+  min-width: 0;
+  padding-block: 5px;
+}
+
+.watch .watchActions a {
+  margin: 0;
+  flex: none;
+  white-space: nowrap;
+  font-size: 11px;
+  padding: 6px 3px;
 }
 
 .rankControls {
-  display: grid;
-  gap: 8px;
-  padding: 12px 12px 4px;
+  flex-wrap: wrap;
+  padding: 5px 10px 1px;
+  gap: 4px 8px;
+}
+
+.rankControls > div {
+  flex: none;
+  gap: 1px;
+}
+
+.rankControls > div:first-child {
+  border-right: 1px solid var(--rule);
+  padding-right: 8px;
 }
 
 .panelMenu button,
 .rankControls button {
   border: 1px solid transparent;
-  border-radius: 5px;
-  padding: 5px 8px;
+  border-radius: 4px;
+  padding: 3px 6px;
+  min-height: 30px;
   color: #475569;
   font-size: 12px;
   font-weight: 600;
-  cursor: pointer;
+  white-space: nowrap;
 }
 
 .panelMenu button[aria-pressed="true"],
@@ -308,10 +352,24 @@ div.row {
   border-color: #bad8d2;
 }
 
+.panelMenu button:focus-visible,
+.rankControls button:focus-visible {
+  outline: 2px solid #008771;
+  outline-offset: 1px;
+}
+
 .rankStatus {
-  padding: 5px 12px 10px;
+  padding: 4px 12px 6px;
   color: #526171;
   font-size: 11px;
+}
+
+@media (pointer: coarse) {
+  .panelMenu button,
+  .rankControls button,
+  .watch .watchActions select {
+    min-height: 36px;
+  }
 }
 
 .watch .rankRow {

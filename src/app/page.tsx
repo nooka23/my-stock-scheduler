@@ -349,26 +349,31 @@ export default function Dashboard() {
         </div>
       </section>
       <aside className={styles.watch}>
-        {canRank && (
-          <nav className={styles.panelMenu} aria-label="대시보드 목록">
-            <button type="button" aria-pressed={sidePanel === 'watch'} onClick={() => setSidePanel('watch')}>관심종목</button>
-            <button type="button" aria-pressed={sidePanel === 'rank'} onClick={() => setSidePanel('rank')}>종목 순위</button>
-          </nav>
-        )}
-        {canRank && sidePanel === 'rank' ? (
-          <DashboardRankings selectedCode={stock.code} selectedMarket={stock.market} onSelect={select} />
-        ) : (
-          <>
-            <header>
-              <h2>관심종목</h2>
+        <header className={styles.panelHeader}>
+          {canRank ? (
+            <nav className={styles.panelMenu} aria-label="대시보드 목록">
+              <button type="button" aria-pressed={sidePanel === 'watch'} onClick={() => setSidePanel('watch')}>관심종목</button>
+              <button type="button" aria-pressed={sidePanel === 'rank'} onClick={() => setSidePanel('rank')}>종목 순위</button>
+            </nav>
+          ) : (
+            <h2>관심종목</h2>
+          )}
+          {(!canRank || sidePanel === 'watch') && (
+            <div className={styles.watchActions}>
               <select aria-label="관심 그룹" value={group} onChange={(e) => setGroup(e.target.value)}>
                 <option value="">전체 ({new Set(favorites.map(key)).size})</option>
                 {groups.map((g) => (
                   <option key={g}>{g}</option>
                 ))}
               </select>
-              <Link href="/favorites">관리 ↗</Link>
-            </header>
+              <Link href="/favorites" aria-label="관심종목 관리">관리</Link>
+            </div>
+          )}
+        </header>
+        {canRank && sidePanel === 'rank' ? (
+          <DashboardRankings selectedCode={stock.code} selectedMarket={stock.market} onSelect={select} />
+        ) : (
+          <>
             {message && <p role="alert">{message}</p>}
             <div className={styles.row}>
               <span>종목</span>
