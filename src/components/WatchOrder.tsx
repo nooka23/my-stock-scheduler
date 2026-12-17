@@ -1,10 +1,12 @@
 'use client';
 
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import styles from '@/app/dashboard.module.css';
 
 type Divider = { id: string; title: string; position: number };
 type Item = { code: string };
+type Drag = { pointer: number; from: number; y: number; started: boolean };
+const DRAG_THRESHOLD = 5;
 const orderKey = (group: string) => 'stockOrder_' + group;
 const dividerKey = (user: string, group: string) => JSON.stringify(['watch-sections', user, group]);
 
@@ -52,6 +54,8 @@ export default function WatchOrder<T extends Item>({
   const [order, setOrder] = useState(() => ordered(items, group).map((s) => s.code));
   const [target, setTarget] = useState<number | null>(null);
   const root = useRef<HTMLDivElement>(null);
+  const drag = useRef<Drag | null>(null);
+  const suppressClick = useRef(false);
   const [error, setError] = useState(false);
   const stocks = new Map(items.map((s) => [s.code, s]));
   const rows: (T | Divider)[] = [...new Set([...order, ...stocks.keys()])].flatMap(
@@ -90,7 +94,7 @@ export default function WatchOrder<T extends Item>({
   }
 
   function move(from: number, to: number) {
-    if (from === to || to < 0 || to >= rows.length) return;
+    if (from === to || from < 0 || from >= rows.length || to < 0 || to >= rows.length) return;
     const next = [...rows];
     next.splice(to, 0, ...next.splice(from, 1));
     save(next);
@@ -98,23 +102,83 @@ export default function WatchOrder<T extends Item>({
 
   function locate(y: number) {
     const elements = root.current?.querySelectorAll<HTMLElement>('[data-watch-item]');
-    if (!elements) return null;
+    if (!elements?.length) return null;
     for (let i = 0; i < elements.length; i++) {
       if (y < elements[i].getBoundingClientRect().bottom) return i;
     }
     return elements.length - 1;
   }
 
+  function startDrag(e: PointerEvent, from: number, grip: boolean) {
+    if (e.button !== 0 || !e.isPrimary) return;
+    if (!grip && e.pointerType !== 'mouse') return;
+    drag.current = { pointer: e.pointerId, from, y: e.clientY, started: false };
+    // Capture touch from the handle; the mouse is captured once this is a drag, not a click.
+    if (grip && e.pointerType !== 'mouse') e.currentTarget.setPointerCapture(e.pointerId);
+  }
+
+  function trackDrag(e: PointerEvent<HTMLDivElement>) {
+    const state = drag.current;
+    if (state?.pointer !== e.pointerId) return;
+    if (e.pointerType === 'mouse' && (e.buttons & 1) === 0) {
+      endDrag(e, false);
+      return;
+    }
+    const box = e.currentTarget;
+    if (!state.started) {
+      if (Math.abs(e.clientY - state.y) < DRAG_THRESHOLD) return;
+      state.started = true;
+      // Touch already has capture on the grip. Transferring it would fire lostpointercapture there.
+      if (e.pointerType === 'mouse') box.setPointerCapture(e.pointerId);
+      suppressClick.current = true;
+    }
+    const scroller = box.scrollHeight > box.clientHeight ? box : box.closest('main');
+    if (scroller) {
+      const rect = scroller.getBoundingClientRect();
+      if (e.clientY < rect.top + 24) scroller.scrollTop -= 14;
+      if (e.clientY > rect.bottom - 24) scroller.scrollTop += 14;
+    }
+    setTarget(locate(e.clientY));
+  }
+
+  function endDrag(e: PointerEvent, commit: boolean) {
+    const state = drag.current;
+    if (state?.pointer !== e.pointerId) return;
+    drag.current = null;
+    setTarget(null);
+    const rect = root.current?.getBoundingClientRect();
+    if (!commit || !state.started || !rect || e.clientX < rect.left || e.clientX > rect.right) return;
+    move(state.from, locate(e.clientY) ?? state.from);
+  }
+
   return (
     <>
       <div className={styles.arrange}>
-        <span>⠿ 드래그로 이동</span>
+        <span>행 또는 ⠿ 드래그로 이동</span>
         <button onClick={() => edit()} title="선택한 종목 위에 섹터 추가">
           ＋ 섹터 구분선
         </button>
       </div>
       {error && <p role="alert">이 브라우저에 순서를 저장하지 못했습니다.</p>}
-      <div ref={root} className={styles.scroll}>
+      <div ref={root} className={styles.scroll}
+        onPointerDownCapture={() => {
+          drag.current = null;
+          suppressClick.current = false;
+          setTarget(null);
+        }}
+        onPointerMove={trackDrag}
+        onPointerUp={(e) => endDrag(e, true)}
+        onPointerCancel={(e) => endDrag(e, false)}
+        onLostPointerCapture={(e) => endDrag(e, false)}
+        onDragStart={(e) => e.preventDefault()}
+        onClickCapture={(e) => {
+          if (e.detail && suppressClick.current) {
+            e.stopPropagation();
+            e.preventDefault();
+            suppressClick.current = false;
+          }
+        }}
+      >
         {rows.map((row, index) => {
           const stock = 'code' in row;
           return (
@@ -123,6 +187,7 @@ export default function WatchOrder<T extends Item>({
               data-watch-item
               className={stock ? styles.stockItem : styles.sectionItem}
               data-target={target === index}
+              onPointerDown={stock ? (e) => startDrag(e, index, false) : undefined}
             >
               <button
                 className={styles.grip}
@@ -134,24 +199,9 @@ export default function WatchOrder<T extends Item>({
                   move(index, index + (e.key === 'ArrowUp' ? -1 : 1));
                 }}
                 onPointerDown={(e) => {
-                  if (e.button !== 0) return;
-                  e.currentTarget.setPointerCapture(e.pointerId);
+                  e.stopPropagation();
+                  startDrag(e, index, true);
                 }}
-                onPointerMove={(e) => {
-                  if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-                  const box = root.current!;
-                  const scroller = box.scrollHeight > box.clientHeight ? box : box.closest('main')!;
-                  const rect = scroller.getBoundingClientRect();
-                  if (e.clientY < rect.top + 24) scroller.scrollTop -= 14;
-                  if (e.clientY > rect.bottom - 24) scroller.scrollTop += 14;
-                  setTarget(locate(e.clientY));
-                }}
-                onPointerUp={(e) => {
-                  if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-                  setTarget(null);
-                  move(index, locate(e.clientY) ?? index);
-                }}
-                onLostPointerCapture={() => setTarget(null)}
               >
                 ⠿
               </button>

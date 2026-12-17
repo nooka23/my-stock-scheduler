@@ -26,11 +26,10 @@ const time = new Intl.DateTimeFormat('ko-KR', {
   hourCycle: 'h23',
 });
 const concise = (n: number) => n.toLocaleString('ko-KR', { maximumFractionDigits: 2 });
-function valueOf(row: Row, metric: Metric, market: Market) {
+function amountOf(row: Row, metric: Exclude<Metric, 'change_pct'>, market: Market) {
   const raw = row[metric];
   if (raw == null || !Number.isFinite(Number(raw))) return '—';
   const n = Number(raw);
-  if (metric === 'change_pct') return '+' + n.toFixed(2) + '%';
   if (market === 'KR') {
     if (n >= 1e12) return concise(n / 1e12) + '조원';
     if (n >= 1e8) return concise(n / 1e8) + '억원';
@@ -87,6 +86,7 @@ export default function DashboardRankings({ selectedCode, selectedMarket, onSele
   const current = result?.market === market ? result : undefined;
   const snapshot = current?.snapshot;
   const rows = snapshot?.rankings[metric] ?? [];
+  const rowClass = styles.row + ' ' + styles.rankRow + (metric === 'change_pct' ? '' : ' ' + styles.rankRowWithAmount);
   const live = snapshot && checkedAt < Date.parse(snapshot.closes_at)
     && checkedAt - Date.parse(snapshot.started_at) < 15 * 60000;
 
@@ -113,19 +113,28 @@ export default function DashboardRankings({ selectedCode, selectedMarket, onSele
       </div>
       {snapshot && (
         <>
-          <div className={styles.row}>
+          <div className={rowClass}>
             <span>순위 · 종목</span><span>수집 시세</span>
-            <span>{metric === 'market_cap' ? '추정 시총' : metric === 'change_pct' ? '전일 대비' : '누적 거래대금'}</span>
+            {metric !== 'change_pct' && <span>{metric === 'market_cap' ? '추정 시총' : '누적 거래대금'}</span>}
+            <span>등락률</span>
           </div>
-          {rows.map((r, i) => (
-            <button type="button" key={r.code} className={styles.row}
-              aria-pressed={selectedMarket === market && selectedCode === r.code}
-              onClick={() => onSelect({ code: r.code, name: r.name, market })}>
-              <span><b>{i + 1}. {market === 'KR' ? r.name : r.code}</b><small>{market === 'KR' ? r.code : r.name}</small></span>
-              <span>{concise(Number(r.price))}</span>
-              <span>{valueOf(r, metric, market)}</span>
-            </button>
-          ))}
+          <div className={styles.scroll}>
+            {rows.map((r, i) => {
+              const change = r.change_pct == null || !r.change_pct.trim() ? NaN : Number(r.change_pct);
+              return (
+                <button type="button" key={r.code} className={rowClass}
+                  aria-pressed={selectedMarket === market && selectedCode === r.code}
+                  onClick={() => onSelect({ code: r.code, name: r.name, market })}>
+                  <span><b>{i + 1}. {market === 'KR' ? r.name : r.code}</b><small>{market === 'KR' ? r.code : r.name}</small></span>
+                  <span>{concise(Number(r.price))}</span>
+                  {metric !== 'change_pct' && <span>{amountOf(r, metric, market)}</span>}
+                  <span className={change > 0 ? styles.rankUp : change < 0 ? styles.rankDown : undefined}>
+                    {Number.isFinite(change) ? (change > 0 ? '+' : '') + change.toFixed(2) + '%' : '—'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
           {!rows.length && <p className={styles.rankStatus}>해당 순위에 표시할 종목이 없습니다.</p>}
           <footer>보통주 상위 20 · 정규장 10분 주기 수집</footer>
         </>

@@ -228,7 +228,7 @@ div.row {
   flex: 1;
   padding-left: 3px;
 }
-.watch div.row {
+.watch div.row:not(.rankRow) {
   padding-left: 29px;
   grid-template-columns: minmax(0, 1fr) 30% 23%;
 }
@@ -313,3 +313,16 @@ div.row {
   color: #526171;
   font-size: 11px;
 }
+
+.watch .rankRow {
+  padding-inline: 12px;
+  column-gap: 6px;
+}
+
+.watch .rankRowWithAmount {
+  grid-template-columns: minmax(0, 1fr) minmax(42px, 18%) minmax(66px, 29%) minmax(49px, 19%);
+}
+
+.rankUp { color: #008771; }
+.rankDown { color: #db4050; }
+.stockItem { user-select: none; }
