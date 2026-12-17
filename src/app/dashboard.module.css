@@ -271,3 +271,45 @@ div.row {
   outline: 2px solid #009c84;
   outline-offset: -2px;
 }
+
+.panelMenu,
+.rankControls > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.panelMenu {
+  border-bottom: 1px solid #dce3e8;
+  padding: 8px 12px;
+}
+
+.rankControls {
+  display: grid;
+  gap: 8px;
+  padding: 12px 12px 4px;
+}
+
+.panelMenu button,
+.rankControls button {
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 5px 8px;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.panelMenu button[aria-pressed="true"],
+.rankControls button[aria-pressed="true"] {
+  background: #e2f2ef;
+  color: #095b51;
+  border-color: #bad8d2;
+}
+
+.rankStatus {
+  padding: 5px 12px 10px;
+  color: #526171;
+  font-size: 11px;
+}

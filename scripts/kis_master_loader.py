@@ -174,7 +174,7 @@ def download_and_parse_kosdaq_master(base_dir):
     
     return df
 
-def get_all_stocks():
+def get_all_stocks(include_market_cap=True, *, include_listed_shares=False):
     """
     Downloads and parses KOSPI and KOSDAQ master files to get every six-digit
     listed security, including preferred shares, ETFs/ETNs, and SPACs.
@@ -223,9 +223,16 @@ def get_all_stocks():
     # Convert to Won (int64)
     
     # Cleaning
-    full_df['Marcap'] = pd.to_numeric(full_df['Marcap'], errors='coerce').fillna(0) * 100000000 # 억 -> 원
-    
-    result_df = full_df[['ShortCode', 'Name', 'Market', 'Marcap']].rename(columns={'ShortCode': 'Code'})
+    columns = ['ShortCode', 'Name', 'Market']
+    if include_market_cap:
+        full_df['Marcap'] = pd.to_numeric(full_df['Marcap'], errors='coerce').fillna(0) * 100000000 # 억 -> 원
+        columns.append('Marcap')
+    if include_listed_shares:
+        # The KIS masters express the listed-share field in thousands.
+        full_df['ListedShares'] = pd.to_numeric(full_df['Shares'], errors='coerce').fillna(0) * 1000
+        columns.append('ListedShares')
+        columns.append('GroupCode')
+    result_df = full_df[columns].rename(columns={'ShortCode': 'Code'})
 
     def flag_value(value):
         if pd.isna(value):

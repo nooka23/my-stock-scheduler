@@ -1,5 +1,6 @@
 'use client';
 
+import DashboardRankings from '@/components/DashboardRankings';
 import WatchOrder, { ordered } from '@/components/WatchOrder';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
@@ -71,6 +72,8 @@ export default function Dashboard() {
   const [group, setGroup] = useState(DEFAULT_GROUP);
   const [query, search] = useState('');
   const [matches, setMatches] = useState<Stock[]>([]);
+  const [canRank, setCanRank] = useState(false);
+  const [sidePanel, setSidePanel] = useState<'watch' | 'rank'>('watch');
   const [user, setUser] = useState('');
   const [message, notify] = useState('');
   const [busy, setBusy] = useState(false);
@@ -97,6 +100,9 @@ export default function Dashboard() {
         data: { user },
       } = await client.auth.getUser();
       if (!user || !active) return;
+      void client.rpc('wiki_is_owner').then(({ data }) => {
+        if (active) setCanRank(data === true);
+      });
       const { data, error } = await client
         .from('user_favorite_stocks')
         .select('company_code,company_name,group_name')
@@ -343,55 +349,67 @@ export default function Dashboard() {
         </div>
       </section>
       <aside className={styles.watch}>
-        <header>
-          <h2>관심종목</h2>
-          <select aria-label="관심 그룹" value={group} onChange={(e) => setGroup(e.target.value)}>
-            <option value="">전체 ({new Set(favorites.map(key)).size})</option>
-            {groups.map((g) => (
-              <option key={g}>{g}</option>
-            ))}
-          </select>
-          <Link href="/favorites">관리 ↗</Link>
-        </header>
-        {message && <p role="alert">{message}</p>}
-        <div className={styles.row}>
-          <span>종목</span>
-          <span>현재가 / 종가</span>
-          <span>등락률</span>
-        </div>
-        {user && (
-          <WatchOrder
-            key={JSON.stringify([user, group])}
-            items={list}
-            user={user}
-            group={group}
-            selected={stock.code}
-            render={(s) => {
-              const q = price(s);
-              return (
-                <button
-                  className={styles.row}
-                  key={key(s)}
-                  aria-pressed={key(s) === id}
-                  onClick={() => select(s)}
-                >
-                  <span>
-                    <b>{s.market === 'US' ? s.code : s.name}</b>
-                    <small>{s.market === 'US' ? s.name : s.code}</small>
-                  </span>
-                  <span>
-                    {q.live && <i title="장중 시세">● </i>}
-                    {q.value ? fmt(q.value, s.market === 'US') : '—'}
-                  </span>
-                  <span style={{ color: q.color }}>{q.change}</span>
-                </button>
-              );
-            }}
-          />
+        {canRank && (
+          <nav className={styles.panelMenu} aria-label="대시보드 목록">
+            <button type="button" aria-pressed={sidePanel === 'watch'} onClick={() => setSidePanel('watch')}>관심종목</button>
+            <button type="button" aria-pressed={sidePanel === 'rank'} onClick={() => setSidePanel('rank')}>종목 순위</button>
+          </nav>
         )}
-        <footer>
-          <i>●</i> 장중 10분 시세 · 그 외 최근 종가
-        </footer>
+        {canRank && sidePanel === 'rank' ? (
+          <DashboardRankings selectedCode={stock.code} selectedMarket={stock.market} onSelect={select} />
+        ) : (
+          <>
+            <header>
+              <h2>관심종목</h2>
+              <select aria-label="관심 그룹" value={group} onChange={(e) => setGroup(e.target.value)}>
+                <option value="">전체 ({new Set(favorites.map(key)).size})</option>
+                {groups.map((g) => (
+                  <option key={g}>{g}</option>
+                ))}
+              </select>
+              <Link href="/favorites">관리 ↗</Link>
+            </header>
+            {message && <p role="alert">{message}</p>}
+            <div className={styles.row}>
+              <span>종목</span>
+              <span>현재가 / 종가</span>
+              <span>등락률</span>
+            </div>
+            {user && (
+              <WatchOrder
+                key={JSON.stringify([user, group])}
+                items={list}
+                user={user}
+                group={group}
+                selected={stock.code}
+                render={(s) => {
+                  const q = price(s);
+                  return (
+                    <button
+                      className={styles.row}
+                      key={key(s)}
+                      aria-pressed={key(s) === id}
+                      onClick={() => select(s)}
+                    >
+                      <span>
+                        <b>{s.market === 'US' ? s.code : s.name}</b>
+                        <small>{s.market === 'US' ? s.name : s.code}</small>
+                      </span>
+                      <span>
+                        {q.live && <i title="장중 시세">● </i>}
+                        {q.value ? fmt(q.value, s.market === 'US') : '—'}
+                      </span>
+                      <span style={{ color: q.color }}>{q.change}</span>
+                    </button>
+                  );
+                }}
+              />
+            )}
+            <footer>
+              <i>●</i> 장중 10분 시세 · 그 외 최근 종가
+            </footer>
+          </>
+        )}
       </aside>
     </main>
   );
