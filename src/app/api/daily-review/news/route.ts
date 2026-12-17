@@ -8,7 +8,14 @@ export async function GET(req:NextRequest){
  try{
   const url=process.env.NEXT_PUBLIC_SUPABASE_URL,key=process.env.SUPABASE_SERVICE_ROLE_KEY;if(!url||!key)throw new Error('Missing server config');
   const db=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}}).schema('market_data');
-  const {data,error}=await db.from('daily_review_news_runs').select('run_id,review_date,collected_at,window_start,window_end,collection_status,review_status,candidate_count,coverage,events,reviewed_at').eq('review_date',date).order('collected_at',{ascending:false}).limit(1);
-  if(error)throw error;return NextResponse.json({run:data?.[0]??null});
+  const fields='run_id,review_date,collected_at,window_start,window_end,collection_status,review_status,candidate_count,coverage,events,reviewed_at';
+  const {data,error}=await db.from('daily_review_news_runs').select(fields).eq('review_date',date).order('collected_at',{ascending:false}).limit(1);
+  if(error)throw error;
+  const run=data?.[0]??null;
+  if (!run || run.review_status==='REVIEWED') return NextResponse.json({run});
+  const previous=await db.from('daily_review_news_runs').select(fields)
+    .eq('review_date',date).eq('review_status','REVIEWED').lt('collected_at',run.collected_at)
+    .order('collected_at',{ascending:false}).limit(1);
+  return NextResponse.json({run,previous_published_run:previous.error?null:previous.data?.[0]??null});
  }catch{return NextResponse.json({error:'뉴스 리뷰를 불러오지 못했습니다.'},{status:503});}
 }
