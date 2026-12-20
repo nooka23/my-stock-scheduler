@@ -78,6 +78,7 @@ function formatChartLegend(item: ChartData | undefined) {
 
 type TableStock = {
   code: string;
+  market?: Market;
   name: string;
   rank: number;
   rs_score: number;
@@ -141,6 +142,8 @@ type MhCandidate = {
   low_gain_pct: number;
   range_pct: number;
 };
+
+type MhResult = { date: string | null; rows: MhCandidate[]; error?: string };
 
 type RecentListingStock = {
   code: string;
@@ -351,9 +354,12 @@ export default function ChartPage() {
   const [activeView, setActiveView] = useState<DiscoveryView>('list');
   const [patternScanEntries, setPatternScanEntries] = useState<RsScanEntry[]>([]);
   const [patternScanProgress, setPatternScanProgress] = useState<{ done: number; total: number } | null>(null);
-  const [mhResult, setMhResult] = useState<{ date: string; rows: MhCandidate[]; error?: string } | null>(null);
+  const [mhMarket, setMhMarket] = useState<Market>('KR');
+  const [mhResults, setMhResults] = useState<Partial<Record<Market, MhResult>>>({});
   const [mhRetry, setMhRetry] = useState(0);
-  const mhStocks = useMemo(() => mhResult?.date === latestDate ? (mhResult?.rows ?? []) : [], [latestDate, mhResult]);
+  const mhResult = mhResults[mhMarket];
+  const mhReady = !!mhResult && (mhMarket === 'US' || mhResult.date === latestDate);
+  const mhStocks = useMemo(() => mhReady ? (mhResult?.rows ?? []) : [], [mhReady, mhResult]);
   const [recentListingStocks, setRecentListingStocks] = useState<RecentListingStock[]>([]);
   const [recentListingLoading, setRecentListingLoading] = useState(false);
   const [freshDemandStocks, setFreshDemandStocks] = useState<FreshDemandCandidate[]>([]);
@@ -401,12 +407,13 @@ export default function ChartPage() {
 
   const mhReviewStocks = useMemo<TableStock[]>(() => mhStocks.map((stock) => ({
     code: stock.code,
+    market: mhMarket,
     name: stock.name,
     rank: stock.rs_rank,
     rs_score: stock.rs_rank,
     close: Number(stock.close),
     marcap: Number(stock.market_cap),
-  })), [mhStocks]);
+  })), [mhMarket, mhStocks]);
 
   const activeReviewStocks = useMemo(() => {
     if (activeView === 'mh') return mhReviewStocks;
@@ -502,13 +509,14 @@ export default function ChartPage() {
 
   const getReviewStorageKey = useCallback(
     () => {
+      if (activeView === 'mh' && mhMarket === 'US') return mhResult?.date ? `mh-chart-review:${mhResult.date}:mh:US` : '';
       if (!latestDate) return '';
       if (activeView === 'fresh_demand' || activeView === 'theme_relay' || activeView === 'mh') {
         return `mh-chart-review:${latestDate}:${activeView}`;
       }
       return `mh-chart-review:${latestDate}:minRS:${minRS}`;
     },
-    [activeView, latestDate, minRS]
+    [activeView, latestDate, mhMarket, mhResult?.date, minRS]
   );
 
   const getStockStatus = useCallback(
@@ -516,7 +524,7 @@ export default function ChartPage() {
     [reviewStatusMap]
   );
 
-  const currentReviewIndex = activeReviewStocks.findIndex((stock) => stock.code === currentCompany.code);
+  const currentReviewIndex = activeReviewStocks.findIndex((stock) => stock.code === currentCompany.code && (stock.market ?? 'KR') === currentCompany.market);
   const currentReviewStock = currentReviewIndex >= 0 ? activeReviewStocks[currentReviewIndex] : null;
   const candidateCount = Object.values(reviewStatusMap).filter((status) => status === 'candidate').length;
   const excludedCount = Object.values(reviewStatusMap).filter((status) => status === 'excluded').length;
@@ -531,7 +539,7 @@ export default function ChartPage() {
   const selectReviewStockByIndex = useCallback((index: number) => {
     const stock = activeReviewStocks[index];
     if (!stock) return;
-    setCurrentCompany({ code: stock.code, name: stock.name, market: 'KR' });
+    setCurrentCompany({ code: stock.code, name: stock.name, market: stock.market ?? 'KR' });
     setInputCompany(stock.name);
     if (activeView === 'list') {
       setCurrentPage(Math.floor(index / ITEMS_PER_PAGE) + 1);
@@ -839,23 +847,30 @@ export default function ChartPage() {
   }, [activeView, recentListingStocks.length, supabase]);
 
   useEffect(() => {
-    if (activeView !== 'mh' || !latestDate) return;
+    if (activeView !== 'mh' || (mhMarket === 'KR' && !latestDate)) return;
     let cancelled = false;
+    const storeResult = (result: MhResult) => {
+      if (!cancelled) setMhResults((previous) => ({ ...previous, [mhMarket]: result }));
+    };
     const fetchMh = async () => {
       try {
-        const { data, error } = await supabase.rpc('get_mh_chart_candidates', {
-          p_target_date: latestDate,
-        });
-        if (error || !Array.isArray(data)) throw error ?? new Error('Invalid MH result');
-        if (!cancelled) setMhResult({ date: latestDate, rows: data as MhCandidate[] });
+        if (mhMarket === 'US') {
+          const { data, error } = await supabase.rpc('get_mh_us_chart_candidates');
+          if (error || !data || !Array.isArray(data.rows)) throw error ?? new Error('Invalid US MH result');
+          storeResult({ date: data.date ?? null, rows: data.rows as MhCandidate[] });
+        } else {
+          const { data, error } = await supabase.rpc('get_mh_chart_candidates', { p_target_date: latestDate });
+          if (error || !Array.isArray(data)) throw error ?? new Error('Invalid KR MH result');
+          storeResult({ date: latestDate, rows: data as MhCandidate[] });
+        }
       } catch (error) {
         console.error('MH screen load failed:', error);
-        if (!cancelled) setMhResult({ date: latestDate, rows: [], error: 'MH 종목을 불러오지 못했습니다.' });
+        storeResult({ date: mhMarket === 'KR' ? latestDate : null, rows: [], error: 'MH 종목을 불러오지 못했습니다.' });
       }
     };
     void fetchMh();
     return () => { cancelled = true; };
-  }, [activeView, latestDate, mhRetry, supabase]);
+  }, [activeView, latestDate, mhMarket, mhRetry, supabase]);
 
   useEffect(() => {
     if (activeView !== 'fresh_demand' || !latestDate) return;
@@ -1158,25 +1173,19 @@ export default function ChartPage() {
   useEffect(() => {
     if (currentReviewIndex < 0) return;
 
-    const nearbyCodes = [
-      activeReviewStocks[currentReviewIndex - 1]?.code,
-      activeReviewStocks[currentReviewIndex + 1]?.code,
-    ].filter((code): code is string => Boolean(code));
-
-    nearbyCodes.forEach((code) => {
-      const cachedBundle = chartCacheRef.current.get(getCompanyCacheKey({ code, name: code, market: 'KR' }));
-      if (cachedBundle && Date.now() - cachedBundle.fetchedAt < CHART_CACHE_TTL_MS) {
-        return;
-      }
-
-      void fetchChartBundle({ code, name: activeReviewStocks.find((stock) => stock.code === code)?.name || code, market: 'KR' }).catch((error) => {
-        console.error(`Error prefetching chart data for ${code}:`, error);
+    for (const stock of [activeReviewStocks[currentReviewIndex - 1], activeReviewStocks[currentReviewIndex + 1]]) {
+      if (!stock) continue;
+      const company = { code: stock.code, name: stock.name, market: stock.market ?? 'KR' } as const;
+      const cachedBundle = chartCacheRef.current.get(getCompanyCacheKey(company));
+      if (cachedBundle && Date.now() - cachedBundle.fetchedAt < CHART_CACHE_TTL_MS) continue;
+      void fetchChartBundle(company).catch((error) => {
+        console.error(`Error prefetching chart data for ${company.code}:`, error);
       });
-    });
+    }
   }, [activeReviewStocks, currentReviewIndex, fetchChartBundle]);
 
   const handleStockClick = (stock: TableStock) => {
-    setCurrentCompany({ name: stock.name, code: stock.code, market: 'KR' });
+    setCurrentCompany({ name: stock.name, code: stock.code, market: stock.market ?? 'KR' });
     setInputCompany(stock.name);
   };
 
@@ -1372,8 +1381,9 @@ export default function ChartPage() {
       return;
     }
 
-    const defaultGroupName = latestDate
-      ? `${latestDate.slice(2, 4)}${latestDate.slice(5, 7)}${latestDate.slice(8, 10)} 매수후보`
+    const reviewDate = activeView === 'mh' && mhMarket === 'US' ? mhResult?.date : latestDate;
+    const defaultGroupName = reviewDate
+      ? `${reviewDate.slice(2, 4)}${reviewDate.slice(5, 7)}${reviewDate.slice(8, 10)} ${activeView === 'mh' && mhMarket === 'US' ? '미국 ' : ''}매수후보`
       : '매수후보';
     const groupName = window.prompt('저장할 관심종목 그룹명을 입력하세요.', defaultGroupName);
     const normalizedGroup = groupName?.trim();
@@ -1444,7 +1454,7 @@ export default function ChartPage() {
 
   const getRowClassName = (stock: TableStock) => {
     const status = getStockStatus(stock.code);
-    if (currentCompany.code === stock.code) return 'bg-blue-100';
+    if (currentCompany.code === stock.code && currentCompany.market === (stock.market ?? 'KR')) return 'bg-blue-100';
     if (status === 'candidate') return 'bg-emerald-50';
     if (status === 'excluded') return 'bg-rose-50';
     return '';
@@ -1670,17 +1680,30 @@ export default function ChartPage() {
             ) : activeView === 'mh' ? (
               <div>
                 <div className="border-b border-[var(--border)] bg-[var(--surface-muted)] px-3 py-2 text-[10px] leading-relaxed text-slate-600">
-                  <div><strong className="text-slate-800">MH</strong> · {latestDate || '최근 거래일'} 종가 · RS 지수 높은 순 · 거래정지 제외</div>
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <div><strong className="text-slate-800">MH</strong> · {mhMarket === 'US' ? '미국 ' : ''}{(mhMarket === 'US' ? mhResult?.date : latestDate) || '최근 거래일'} 종가 · RS 높은 순</div>
+                    <div role="group" aria-label="MH 시장" className="flex gap-0.5 rounded-md border border-[var(--border)] bg-white p-0.5">
+                      {(['KR', 'US'] as const).map((market) => (
+                        <button key={market} type="button" aria-pressed={mhMarket === market}
+                          onClick={() => setMhMarket(market)}
+                          className={`rounded px-2 py-0.5 font-semibold ${mhMarket === market ? 'bg-slate-800 text-white' : 'hover:bg-slate-100'}`}>
+                          {market === 'KR' ? '한국' : '미국'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   <div>52주 고점 15% 이내 · 고점 대비 하락폭 &lt; 저점 대비 상승률</div>
-                  <div>시총 2조 초과 또는 2조 미만 중 저점 대비 고점 +30% 이상</div>
+                  {mhMarket === 'KR'
+                    ? <div>거래정지 제외 · 시총 2조 초과 또는 2조 미만 중 저점 대비 고점 +30% 이상</div>
+                    : <div>시총 300억 달러 이상 · 미국 거래정지 상태 미반영</div>}
                 </div>
-                {!mhResult || mhResult.date !== latestDate ? (
+                {!mhReady ? (
                   <p className="p-6 text-center text-xs text-gray-500">MH 종목을 불러오는 중...</p>
-                ) : mhResult.error ? (
+                ) : mhResult?.error ? (
                   <div className="p-6 text-center text-xs text-gray-500">
                     <p>{mhResult.error}</p>
                     <button
-                      onClick={() => { setMhResult(null); setMhRetry((value) => value + 1); }}
+                      onClick={() => { setMhResults((previous) => ({ ...previous, [mhMarket]: undefined })); setMhRetry((value) => value + 1); }}
                       className="mt-2 underline"
                     >다시 시도</button>
                   </div>
@@ -1704,17 +1727,19 @@ export default function ChartPage() {
                                   onClick={(event) => { event.stopPropagation(); handleStockClick(review); }}
                                   className="text-left font-semibold text-slate-900 focus-visible:outline focus-visible:outline-blue-500"
                                 >{stock.name}</button>
+                                {mhMarket === 'US' && <span className="text-[9px] text-slate-500">{stock.code}</span>}
                                 {isIncluded && <span title="관심종목">⭐</span>}
                                 {renderReviewBadge(stock.code)}
                               </div>
                               <div className="mt-0.5 flex flex-wrap gap-x-1.5 text-[10px] text-slate-500">
-                                <span title={`52주 최고가 ${Number(stock.high_52w).toLocaleString()}원 대비`}>고점 −{Number(stock.high_drawdown_pct).toFixed(1)}%</span>
-                                <span title={`52주 최저가 ${Number(stock.low_52w).toLocaleString()}원 대비`}>저점 +{Number(stock.low_gain_pct).toFixed(1)}%</span>
+                                <span title={`52주 최고가 ${mhMarket === 'US' ? '$' : ''}${Number(stock.high_52w).toLocaleString()}${mhMarket === 'KR' ? '원' : ''} 대비`}>고점 −{Number(stock.high_drawdown_pct).toFixed(1)}%</span>
+                                <span title={`52주 최저가 ${mhMarket === 'US' ? '$' : ''}${Number(stock.low_52w).toLocaleString()}${mhMarket === 'KR' ? '원' : ''} 대비`}>저점 +{Number(stock.low_gain_pct).toFixed(1)}%</span>
                                 <span title="(52주 최고가 − 최저가) ÷ 최저가">폭 {Number(stock.range_pct).toFixed(1)}%</span>
                               </div>
                             </td>
                             <td className="whitespace-nowrap px-2 py-2 text-right text-[10px] text-slate-600">
-                              {Number(stock.market_cap) >= 1e12 ? `${(Number(stock.market_cap) / 1e12).toFixed(2)}조` : `${Math.round(Number(stock.market_cap) / 1e8).toLocaleString()}억`}
+                              {mhMarket === 'US' ? `$${(Number(stock.market_cap) / 1e9).toLocaleString(undefined, { maximumFractionDigits: 1 })}B`
+                                : Number(stock.market_cap) >= 1e12 ? `${(Number(stock.market_cap) / 1e12).toFixed(2)}조` : `${Math.round(Number(stock.market_cap) / 1e8).toLocaleString()}억`}
                             </td>
                             <td className="px-2 py-2 text-right font-bold text-blue-600" title={`RS 지수 ${Number(stock.rs_index).toFixed(4)}`}>{stock.rs_rank}</td>
                           </tr>
