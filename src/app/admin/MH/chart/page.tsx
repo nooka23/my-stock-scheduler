@@ -1670,7 +1670,7 @@ export default function ChartPage() {
             ) : activeView === 'mh' ? (
               <div>
                 <div className="border-b border-[var(--border)] bg-[var(--surface-muted)] px-3 py-2 text-[10px] leading-relaxed text-slate-600">
-                  <div><strong className="text-slate-800">MH</strong> · {latestDate || '최근 거래일'} 종가 · RS 지수 높은 순</div>
+                  <div><strong className="text-slate-800">MH</strong> · {latestDate || '최근 거래일'} 종가 · RS 지수 높은 순 · 거래정지 제외</div>
                   <div>고점 대비 하락폭 &lt; 저점 대비 상승률</div>
                   <div>시총 2조 초과 또는 2조 미만 중 저점 대비 고점 +30% 이상</div>
                 </div>

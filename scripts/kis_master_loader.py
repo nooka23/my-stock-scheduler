@@ -11,7 +11,7 @@ def download_and_parse_kospi_master(base_dir):
     # Download
     print(f"   Downloading {mst_file_name}...")
     try:
-        response = requests.get(url)
+        response = requests.get(url, timeout=(5, 20))
         response.raise_for_status()
         with zipfile.ZipFile(io.BytesIO(response.content)) as z:
             z.extract(mst_file_name, base_dir)
@@ -103,7 +103,7 @@ def download_and_parse_kosdaq_master(base_dir):
     # Download
     print(f"   Downloading {mst_file_name}...")
     try:
-        response = requests.get(url)
+        response = requests.get(url, timeout=(5, 20))
         response.raise_for_status()
         with zipfile.ZipFile(io.BytesIO(response.content)) as z:
             z.extract(mst_file_name, base_dir)

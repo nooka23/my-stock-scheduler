@@ -37,11 +37,14 @@ run_step() {
   local script_path="$2"
 
   log "START ${name}"
-  "$PYTHON_BIN" "$script_path"
+  "$PYTHON_BIN" "$script_path" || return $?
   log "DONE  ${name}"
 }
 
 log "Job started"
+if ! run_step "Refresh KIS Trading Halts" "scripts/refresh_kr_trading_halts.py"; then
+  log "WARNING: Trading halt refresh failed; keeping the previous snapshot."
+fi
 run_step "Update Stock Data (V3)" "scripts/update_today_v3.py"
 run_step "Calculate Trading Value Rank" "scripts/calculate_trading_value_rank.py"
 run_step "Calculate RS (V2)" "scripts/calculate_rs_v2.py"
