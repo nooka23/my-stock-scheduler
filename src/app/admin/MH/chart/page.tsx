@@ -98,8 +98,7 @@ type ReviewStatus = 'candidate' | 'excluded';
 type DiscoveryView =
   | 'list'
   | 'recent_listing'
-  | 'cup_handle'
-  | 'vcp'
+  | 'mh'
   | 'rs_momentum'
   | 'fresh_demand'
   | 'theme_relay';
@@ -121,13 +120,26 @@ type RsMomentumData = {
   ma150: number;           // 150일 단순이동평균
 };
 
-type PatternScanEntry = {
+type RsScanEntry = {
   code: string;
   name: string;
   rs_score: number;
   rank_amount?: number | null;
-  patterns: PatternResult[];
-  rsMomentum?: RsMomentumData | null;
+  rsMomentum: RsMomentumData | null;
+};
+
+type MhCandidate = {
+  code: string;
+  name: string;
+  close: number;
+  market_cap: number;
+  rs_rank: number;
+  rs_index: number;
+  high_52w: number;
+  low_52w: number;
+  high_drawdown_pct: number;
+  low_gain_pct: number;
+  range_pct: number;
 };
 
 type RecentListingStock = {
@@ -337,8 +349,11 @@ export default function ChartPage() {
   );
 
   const [activeView, setActiveView] = useState<DiscoveryView>('list');
-  const [patternScanEntries, setPatternScanEntries] = useState<PatternScanEntry[]>([]);
+  const [patternScanEntries, setPatternScanEntries] = useState<RsScanEntry[]>([]);
   const [patternScanProgress, setPatternScanProgress] = useState<{ done: number; total: number } | null>(null);
+  const [mhResult, setMhResult] = useState<{ date: string; rows: MhCandidate[]; error?: string } | null>(null);
+  const [mhRetry, setMhRetry] = useState(0);
+  const mhStocks = useMemo(() => mhResult?.date === latestDate ? (mhResult?.rows ?? []) : [], [latestDate, mhResult]);
   const [recentListingStocks, setRecentListingStocks] = useState<RecentListingStock[]>([]);
   const [recentListingLoading, setRecentListingLoading] = useState(false);
   const [freshDemandStocks, setFreshDemandStocks] = useState<FreshDemandCandidate[]>([]);
@@ -384,11 +399,21 @@ export default function ChartPage() {
     }))
   ), [themeRelayStocks]);
 
+  const mhReviewStocks = useMemo<TableStock[]>(() => mhStocks.map((stock) => ({
+    code: stock.code,
+    name: stock.name,
+    rank: stock.rs_rank,
+    rs_score: stock.rs_rank,
+    close: Number(stock.close),
+    marcap: Number(stock.market_cap),
+  })), [mhStocks]);
+
   const activeReviewStocks = useMemo(() => {
+    if (activeView === 'mh') return mhReviewStocks;
     if (activeView === 'fresh_demand') return freshDemandReviewStocks;
     if (activeView === 'theme_relay') return themeRelayReviewStocks;
     return reviewStocks;
-  }, [activeView, freshDemandReviewStocks, reviewStocks, themeRelayReviewStocks]);
+  }, [activeView, freshDemandReviewStocks, mhReviewStocks, reviewStocks, themeRelayReviewStocks]);
 
   // reviewStocks(날짜·minRS)가 바뀌면 이전 스캔 결과 초기화
   useEffect(() => {
@@ -401,91 +426,66 @@ export default function ChartPage() {
     setPatternScanEntries([]);
     setPatternScanProgress({ done: 0, total: reviewStocks.length });
 
-    const isRsMomentumMode = activeView === 'rs_momentum';
     const CHUNK = 10;
-    const all: PatternScanEntry[] = [];
+    const all: RsScanEntry[] = [];
 
     for (let i = 0; i < reviewStocks.length; i += CHUNK) {
       const chunk = reviewStocks.slice(i, i + CHUNK);
       const results = await Promise.all(
         chunk.map(async (stock) => {
           try {
-            // RS 상승세 모드: RS 시계열과 150일 이동평균을 조회
-            if (isRsMomentumMode) {
-              const [{ data: rsData }, { data: priceData }] = await Promise.all([
-                supabase
-                  .from('rs_rankings_v2')
-                  .select('date, score_weighted')
-                  .eq('code', stock.code)
-                  .order('date', { ascending: false })
-                  .limit(30),
-                supabase
-                  .from('daily_prices_v2')
-                  .select('close')
-                  .eq('code', stock.code)
-                  .order('date', { ascending: false })
-                  .limit(150),
-              ]);
+            // RS 시계열과 150일 이동평균을 조회
+            const [{ data: rsData }, { data: priceData }] = await Promise.all([
+              supabase
+                .from('rs_rankings_v2')
+                .select('date, score_weighted')
+                .eq('code', stock.code)
+                .order('date', { ascending: false })
+                .limit(30),
+              supabase
+                .from('daily_prices_v2')
+                .select('close')
+                .eq('code', stock.code)
+                .order('date', { ascending: false })
+                .limit(150),
+            ]);
 
-              let rsMomentum: RsMomentumData | null = null;
-              if (rsData && rsData.length >= 21 && priceData && priceData.length >= 150) {
-                const scores = rsData.map((r) => Number(r.score_weighted));
-                const currentRs = scores[0];
-                const rs5dAgo = scores[5];
-                const rs20dAgo = scores[20];
-                const closes = priceData.map((p) => Number(p.close));
-                const currentClose = closes[0];
-                const ma150 = closes.reduce((sum, close) => sum + close, 0) / 150;
+            let rsMomentum: RsMomentumData | null = null;
+            if (rsData && rsData.length >= 21 && priceData && priceData.length >= 150) {
+              const scores = rsData.map((r) => Number(r.score_weighted));
+              const currentRs = scores[0];
+              const rs5dAgo = scores[5];
+              const rs20dAgo = scores[20];
+              const closes = priceData.map((p) => Number(p.close));
+              const currentClose = closes[0];
+              const ma150 = closes.reduce((sum, close) => sum + close, 0) / 150;
 
-                // 연속 상승일 계산: 최근부터 이전 일자 대비 RS가 상승한 연속 일수
-                let streak = 0;
-                for (let s = 0; s < scores.length - 1; s++) {
-                  if (scores[s] > scores[s + 1]) streak++;
-                  else break;
-                }
-
-                rsMomentum = {
-                  currentRs,
-                  rs5dAgo,
-                  rs20dAgo,
-                  change5d: currentRs - rs5dAgo,
-                  change20d: currentRs - rs20dAgo,
-                  streak,
-                  currentClose,
-                  ma150,
-                };
+              // 연속 상승일 계산: 최근부터 이전 일자 대비 RS가 상승한 연속 일수
+              let streak = 0;
+              for (let s = 0; s < scores.length - 1; s++) {
+                if (scores[s] > scores[s + 1]) streak++;
+                else break;
               }
 
-              return {
-                code: stock.code, name: stock.name, rs_score: stock.rs_score,
-                rank_amount: stock.rank_amount, patterns: [] as PatternResult[],
-                rsMomentum,
+              rsMomentum = {
+                currentRs,
+                rs5dAgo,
+                rs20dAgo,
+                change5d: currentRs - rs5dAgo,
+                change20d: currentRs - rs20dAgo,
+                streak,
+                currentClose,
+                ma150,
               };
             }
 
-            // 일반 패턴 스캔 모드
-            const { data: prices } = await supabase
-              .from('daily_prices_v2')
-              .select('open, high, low, close, volume')
-              .eq('code', stock.code)
-              .order('date', { ascending: false })
-              .limit(500);
-
-            if (!prices || prices.length < 75) {
-              return { code: stock.code, name: stock.name, rs_score: stock.rs_score, rank_amount: stock.rank_amount, patterns: [] as PatternResult[] };
-            }
-
-            const ohlcv = [...prices].reverse().map((p) => ({
-              open: Number(p.open) || Number(p.close),
-              high: Number(p.high) || Number(p.close),
-              low: Number(p.low) || Number(p.close),
-              close: Number(p.close),
-              volume: Number(p.volume) || 0,
-            }));
-
-            return { code: stock.code, name: stock.name, rs_score: stock.rs_score, rank_amount: stock.rank_amount, patterns: runDetectors(ohlcv) };
+            return {
+              code: stock.code, name: stock.name, rs_score: stock.rs_score,
+              rank_amount: stock.rank_amount,
+              rsMomentum,
+            };
           } catch {
-            return { code: stock.code, name: stock.name, rs_score: stock.rs_score, rank_amount: stock.rank_amount, patterns: [] as PatternResult[] };
+            return { code: stock.code, name: stock.name, rs_score: stock.rs_score, rank_amount: stock.rank_amount, rsMomentum: null };
           }
         })
       );
@@ -498,12 +498,12 @@ export default function ChartPage() {
 
     setPatternScanEntries(all);
     setPatternScanProgress(null);
-  }, [reviewStocks, supabase, patternScanProgress, activeView]);
+  }, [reviewStocks, supabase, patternScanProgress]);
 
   const getReviewStorageKey = useCallback(
     () => {
       if (!latestDate) return '';
-      if (activeView === 'fresh_demand' || activeView === 'theme_relay') {
+      if (activeView === 'fresh_demand' || activeView === 'theme_relay' || activeView === 'mh') {
         return `mh-chart-review:${latestDate}:${activeView}`;
       }
       return `mh-chart-review:${latestDate}:minRS:${minRS}`;
@@ -597,12 +597,6 @@ export default function ChartPage() {
       setReviewStatusMap({});
     }
   }, [activeReviewStocks, getReviewStorageKey]);
-
-  useEffect(() => {
-    const storageKey = getReviewStorageKey();
-    if (!storageKey || typeof window === 'undefined') return;
-    window.localStorage.setItem(storageKey, JSON.stringify(reviewStatusMap));
-  }, [getReviewStorageKey, reviewStatusMap]);
 
   const handlePageInput = (e: React.ChangeEvent<HTMLInputElement>) => {
     setInputPage(e.target.value);
@@ -843,6 +837,25 @@ export default function ChartPage() {
 
     fetchRecentListings();
   }, [activeView, recentListingStocks.length, supabase]);
+
+  useEffect(() => {
+    if (activeView !== 'mh' || !latestDate) return;
+    let cancelled = false;
+    const fetchMh = async () => {
+      try {
+        const { data, error } = await supabase.rpc('get_mh_chart_candidates', {
+          p_target_date: latestDate,
+        });
+        if (error || !Array.isArray(data)) throw error ?? new Error('Invalid MH result');
+        if (!cancelled) setMhResult({ date: latestDate, rows: data as MhCandidate[] });
+      } catch (error) {
+        console.error('MH screen load failed:', error);
+        if (!cancelled) setMhResult({ date: latestDate, rows: [], error: 'MH 종목을 불러오지 못했습니다.' });
+      }
+    };
+    void fetchMh();
+    return () => { cancelled = true; };
+  }, [activeView, latestDate, mhRetry, supabase]);
 
   useEffect(() => {
     if (activeView !== 'fresh_demand' || !latestDate) return;
@@ -1264,17 +1277,19 @@ export default function ChartPage() {
   };
 
   const updateReviewStatus = useCallback((code: string, nextStatus?: ReviewStatus) => {
-    setReviewStatusMap((prev) => {
-      const currentStatus = prev[code];
-      const shouldClear = !nextStatus || currentStatus === nextStatus;
-      if (shouldClear) {
-        const nextMap = { ...prev };
-        delete nextMap[code];
-        return nextMap;
+    const nextMap = { ...reviewStatusMap };
+    if (!nextStatus || nextMap[code] === nextStatus) delete nextMap[code];
+    else nextMap[code] = nextStatus;
+    setReviewStatusMap(nextMap);
+    const storageKey = getReviewStorageKey();
+    if (storageKey) {
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify(nextMap));
+      } catch (error) {
+        console.error('Review choices could not be saved:', error);
       }
-      return { ...prev, [code]: nextStatus };
-    });
-  }, []);
+    }
+  }, [getReviewStorageKey, reviewStatusMap]);
 
   const moveReview = useCallback((direction: -1 | 1) => {
     if (activeReviewStocks.length === 0) return;
@@ -1489,14 +1504,14 @@ export default function ChartPage() {
                     {([
                       { key: 'list', label: '목록' },
                       { key: 'recent_listing', label: '신규' },
-                      { key: 'cup_handle', label: 'C&H' },
-                      { key: 'vcp', label: 'VCP' },
+                      { key: 'mh', label: 'MH' },
                       { key: 'rs_momentum', label: 'RS↑' },
                       { key: 'fresh_demand', label: '수급' },
                       { key: 'theme_relay', label: '릴레이' },
                     ] as Array<{ key: DiscoveryView; label: string }>).map(({ key, label }) => (
                       <button
                         key={key}
+                        aria-pressed={activeView === key}
                         onClick={() => setActiveView(key)}
                         className={`rounded-md px-1.5 py-0.5 font-bold transition-colors ${
                           activeView === key
@@ -1517,7 +1532,7 @@ export default function ChartPage() {
                   <span>{activeView === 'recent_listing' ? recentListingStocks.length : activeReviewStocks.length}개</span>
                   <span>후보 {candidateCount}</span>
                   <span>제외 {excludedCount}</span>
-                  {activeView !== 'fresh_demand' && activeView !== 'theme_relay' && (
+                  {activeView !== 'fresh_demand' && activeView !== 'theme_relay' && activeView !== 'mh' && (
                     <label className="flex items-center gap-1 font-semibold">
                       RS
                       <input
@@ -1652,6 +1667,63 @@ export default function ChartPage() {
                   })}
                 </tbody>
               </table>
+            ) : activeView === 'mh' ? (
+              <div>
+                <div className="border-b border-[var(--border)] bg-[var(--surface-muted)] px-3 py-2 text-[10px] leading-relaxed text-slate-600">
+                  <div><strong className="text-slate-800">MH</strong> · {latestDate || '최근 거래일'} 종가 · RS 지수 높은 순</div>
+                  <div>고점 대비 하락폭 &lt; 저점 대비 상승률</div>
+                  <div>시총 2조 초과 또는 2조 미만 중 저점 대비 고점 +30% 이상</div>
+                </div>
+                {!mhResult || mhResult.date !== latestDate ? (
+                  <p className="p-6 text-center text-xs text-gray-500">MH 종목을 불러오는 중...</p>
+                ) : mhResult.error ? (
+                  <div className="p-6 text-center text-xs text-gray-500">
+                    <p>{mhResult.error}</p>
+                    <button
+                      onClick={() => { setMhResult(null); setMhRetry((value) => value + 1); }}
+                      className="mt-2 underline"
+                    >다시 시도</button>
+                  </div>
+                ) : mhStocks.length === 0 ? (
+                  <p className="p-6 text-center text-xs text-gray-500">조건에 맞는 종목이 없습니다.</p>
+                ) : (
+                  <table aria-label="MH 종목" className="w-full border-collapse text-left">
+                    <thead className="sticky top-0 z-10 bg-[var(--surface-muted)] text-[10px] text-[var(--text-subtle)]">
+                      <tr><th className="px-2 py-2">종목 · 52주 범위</th><th className="px-2 py-2 text-right">시총</th><th className="px-2 py-2 text-right">RS</th></tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100 text-xs">
+                      {mhStocks.map((stock, index) => {
+                        const review = mhReviewStocks[index];
+                        const isIncluded = favorites.some((fav) => fav.code === stock.code && fav.group === checkGroup);
+                        return (
+                          <tr key={stock.code} onClick={() => handleStockClick(review)} className={`cursor-pointer transition-colors hover:bg-[var(--surface-muted)] ${getRowClassName(review)}`}>
+                            <td className="px-2 py-2">
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={(event) => { event.stopPropagation(); handleStockClick(review); }}
+                                  className="text-left font-semibold text-slate-900 focus-visible:outline focus-visible:outline-blue-500"
+                                >{stock.name}</button>
+                                {isIncluded && <span title="관심종목">⭐</span>}
+                                {renderReviewBadge(stock.code)}
+                              </div>
+                              <div className="mt-0.5 flex flex-wrap gap-x-1.5 text-[10px] text-slate-500">
+                                <span title={`52주 최고가 ${Number(stock.high_52w).toLocaleString()}원 대비`}>고점 −{Number(stock.high_drawdown_pct).toFixed(1)}%</span>
+                                <span title={`52주 최저가 ${Number(stock.low_52w).toLocaleString()}원 대비`}>저점 +{Number(stock.low_gain_pct).toFixed(1)}%</span>
+                                <span title="(52주 최고가 − 최저가) ÷ 최저가">폭 {Number(stock.range_pct).toFixed(1)}%</span>
+                              </div>
+                            </td>
+                            <td className="whitespace-nowrap px-2 py-2 text-right text-[10px] text-slate-600">
+                              {Number(stock.market_cap) >= 1e12 ? `${(Number(stock.market_cap) / 1e12).toFixed(2)}조` : `${Math.round(Number(stock.market_cap) / 1e8).toLocaleString()}억`}
+                            </td>
+                            <td className="px-2 py-2 text-right font-bold text-blue-600" title={`RS 지수 ${Number(stock.rs_index).toFixed(4)}`}>{stock.rs_rank}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
+              </div>
             ) : activeView === 'fresh_demand' ? (
               <div className="flex h-full flex-col bg-[linear-gradient(180deg,rgba(255,247,237,0.82),rgba(255,255,255,0)_180px)]">
                 <div className="border-b border-orange-100 px-3 py-2.5">
@@ -1858,7 +1930,7 @@ export default function ChartPage() {
                 </table>
               </div>
             ) : (
-              /* 패턴 리스트 뷰 */
+              /* RS 상승세 뷰 */
               <div className="flex flex-col h-full">
                 {patternScanProgress !== null ? (
                   <div className="flex flex-col items-center justify-center gap-3 p-6">
@@ -1876,7 +1948,7 @@ export default function ChartPage() {
                   <div className="flex flex-col items-center justify-center gap-3 p-6 text-center">
                     <span className="text-sm text-gray-500">
                       {reviewStocks.length}개 종목에서<br />
-                      <strong>{activeView === 'cup_handle' ? '컵앤핸들' : activeView === 'vcp' ? 'VCP' : 'RS 상승세'}</strong> {activeView === 'rs_momentum' ? '종목을 필터링합니다' : '패턴을 검색합니다'}
+                      <strong>RS 상승세</strong> 종목을 필터링합니다
                     </span>
                     <button
                       onClick={scanAllPatterns}
@@ -1886,25 +1958,14 @@ export default function ChartPage() {
                     </button>
                   </div>
                 ) : (() => {
-                  const patternId = activeView;
                   const matched = patternScanEntries.filter((e) =>
-                    activeView === 'rs_momentum'
-                      ? (e.rsMomentum != null
-                        && e.rsMomentum.currentRs >= 0
-                        && e.rsMomentum.change5d > 0
-                        && e.rsMomentum.change20d > 0
-                        && e.rsMomentum.streak >= 3
-                        && e.rsMomentum.currentClose > e.rsMomentum.ma150)
-                      : e.patterns.some((p) => p.id === patternId && p.detected)
-                  ).sort((a, b) => {
-                    if (activeView === 'rs_momentum') {
-                      // RS 지수가 높은 순서로 정렬
-                      const aRs = a.rsMomentum?.currentRs ?? 0;
-                      const bRs = b.rsMomentum?.currentRs ?? 0;
-                      return bRs - aRs;
-                    }
-                    return 0;
-                  });
+                    e.rsMomentum != null
+                    && e.rsMomentum.currentRs >= 0
+                    && e.rsMomentum.change5d > 0
+                    && e.rsMomentum.change20d > 0
+                    && e.rsMomentum.streak >= 3
+                    && e.rsMomentum.currentClose > e.rsMomentum.ma150
+                  ).sort((a, b) => (b.rsMomentum?.currentRs ?? 0) - (a.rsMomentum?.currentRs ?? 0));
                   return (
                     <div className="flex flex-col h-full">
                       <div className="flex items-center justify-between border-b border-[var(--border)] px-3 py-2 text-xs text-gray-500">
@@ -1924,31 +1985,20 @@ export default function ChartPage() {
                         <table className="w-full border-collapse text-left">
                           <thead className="sticky top-0 z-10 bg-[var(--surface-muted)] text-[10px] uppercase text-[var(--text-subtle)]">
                             <tr>
-                              {(activeView === 'cup_handle' || activeView === 'vcp' || activeView === 'rs_momentum') ? (
-                                <th className="px-2 py-2" colSpan={4}>종목 / 조건</th>
-                              ) : (
-                                <>
-                                  <th className="px-2 py-2">종목</th>
-                                  <th className="px-2 py-2 text-right">RS</th>
-                                  <th className="px-2 py-2 text-center">거래대금</th>
-                                  <th className="px-2 py-2 text-center">관심</th>
-                                </>
-                              )}
+                              <th className="px-2 py-2">종목 / 조건</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-gray-100 text-xs">
                             {matched.map((entry) => {
                               const isIncluded = favorites.some((fav) => fav.code === entry.code && fav.group === checkGroup);
                               const isActive = currentCompany.code === entry.code;
-                              const meta = entry.patterns.find((p) => p.id === patternId)?.meta;
-                              const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
                               return (
                                 <tr
                                   key={entry.code}
                                   onClick={() => handleStockClick({ code: entry.code, name: entry.name, rank: entry.rs_score, rs_score: entry.rs_score, close: 0, marcap: 0 })}
                                   className={`cursor-pointer transition-colors hover:bg-[var(--surface-muted)] ${isActive ? 'bg-blue-100' : ''}`}
                                 >
-                                  <td className="px-2 py-2" colSpan={(activeView === 'cup_handle' || activeView === 'vcp' || activeView === 'rs_momentum') ? 4 : 1}>
+                                  <td className="px-2 py-2">
                                     <div className="flex items-center justify-between gap-2">
                                       <div>
                                         <div className="font-semibold text-slate-900">{entry.name}</div>
@@ -1960,63 +2010,7 @@ export default function ChartPage() {
                                         {isIncluded ? <span className="text-yellow-400">⭐</span> : <span className="text-gray-200">☆</span>}
                                       </div>
                                     </div>
-                                    {activeView === 'cup_handle' && meta && (
-                                      <div className="mt-1.5 flex flex-wrap gap-1">
-                                        <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[9px] font-medium text-emerald-700"
-                                          title="컵 왼쪽 이전 선행 상승률">
-                                          선행 +{pct(meta.priorGain)}
-                                        </span>
-                                        <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[9px] font-medium text-blue-700"
-                                          title="컵 기간 (주)">
-                                          컵 {meta.cupWeeks}주
-                                        </span>
-                                        <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[9px] font-medium text-blue-700"
-                                          title="컵 깊이 (좌림 대비 저점 하락률)">
-                                          깊이 {pct(meta.cupDepth)}
-                                        </span>
-                                        <span className="rounded bg-violet-50 px-1.5 py-0.5 text-[9px] font-medium text-violet-700"
-                                          title="우측 림 / 좌측 림 비율 (80~110%)">
-                                          우림 {pct(meta.rightRimRatio)}
-                                        </span>
-                                        <span className={`rounded px-1.5 py-0.5 text-[9px] font-medium ${meta.vPenalty <= 1 ? 'bg-emerald-50 text-emerald-700' : meta.vPenalty <= 3 ? 'bg-yellow-50 text-yellow-700' : 'bg-rose-50 text-rose-700'}`}
-                                          title="V자 페널티 (낮을수록 U자에 가까움)">
-                                          V패널티 {meta.vPenalty.toFixed(1)}
-                                        </span>
-                                        <span className="rounded bg-gray-50 px-1.5 py-0.5 text-[9px] font-medium text-gray-600"
-                                          title="핸들 기간 (주)">
-                                          핸들 {meta.handleWeeks}주
-                                        </span>
-                                        <span className="rounded bg-gray-50 px-1.5 py-0.5 text-[9px] font-medium text-gray-600"
-                                          title="우측 림 대비 핸들 하락률">
-                                          핸들 하락 {pct(meta.handleDrop)}
-                                        </span>
-                                      </div>
-                                    )}
-                                    {activeView === 'vcp' && meta && (
-                                      <div className="mt-1.5 flex flex-wrap gap-1">
-                                        <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[9px] font-medium text-blue-700"
-                                          title="수축 사이클 수 (2~6T)">
-                                          {meta.tCount}T
-                                        </span>
-                                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-medium text-slate-600"
-                                          title="VCP 기간 (첫 고점 ~ 마지막 저점, 거래일 기준)">
-                                          {meta.patternDays}일
-                                        </span>
-                                        <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[9px] font-medium text-amber-700"
-                                          title="첫 번째 조정폭 (20~50%)">
-                                          T1 -{pct(meta.t1Depth)}
-                                        </span>
-                                        <span className={`rounded px-1.5 py-0.5 text-[9px] font-medium ${meta.lastDepth <= 0.08 ? 'bg-emerald-50 text-emerald-700' : meta.lastDepth <= 0.15 ? 'bg-yellow-50 text-yellow-700' : 'bg-rose-50 text-rose-700'}`}
-                                          title="마지막 조정폭 (작을수록 tight)">
-                                          T{meta.tCount} -{pct(meta.lastDepth)}
-                                        </span>
-                                        <span className={`rounded px-1.5 py-0.5 text-[9px] font-medium ${meta.distFromPivot <= 0.05 ? 'bg-emerald-50 text-emerald-700' : meta.distFromPivot <= 0.10 ? 'bg-yellow-50 text-yellow-700' : 'bg-gray-50 text-gray-600'}`}
-                                          title="피벗 고점까지 남은 거리 (작을수록 돌파 근접)">
-                                          피벗 -{pct(meta.distFromPivot)}
-                                        </span>
-                                      </div>
-                                    )}
-                                    {activeView === 'rs_momentum' && entry.rsMomentum && (() => {
+                                    {entry.rsMomentum && (() => {
                                       const m = entry.rsMomentum;
                                       const fmtChange = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}`;
                                       return (
@@ -2047,15 +2041,6 @@ export default function ChartPage() {
                                       );
                                     })()}
                                   </td>
-                                  {activeView !== 'cup_handle' && activeView !== 'vcp' && activeView !== 'rs_momentum' && (
-                                    <>
-                                      <td className="px-2 py-2 text-right font-bold text-blue-600">{entry.rs_score}</td>
-                                      <td className="px-2 py-2 text-center font-medium text-gray-600">{entry.rank_amount ?? '-'}</td>
-                                      <td className="px-2 py-2 text-center text-base">
-                                        {isIncluded ? <span className="text-yellow-400">⭐</span> : <span className="text-gray-200">☆</span>}
-                                      </td>
-                                    </>
-                                  )}
                                 </tr>
                               );
                             })}
